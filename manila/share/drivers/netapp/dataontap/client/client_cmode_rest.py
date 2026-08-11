@@ -2578,23 +2578,38 @@ class NetAppRestClient(object):
                     'delete')
 
     @na_utils.trace
-    def soft_delete_snapshot(self, volume_name, snapshot_name):
+    def soft_delete_snapshot(self, volume_name, snapshot_name,
+                             soft_only=False):
         """Deletes a volume snapshot, or renames it if delete fails."""
-        try:
-            self.delete_snapshot(volume_name, snapshot_name)
-        except netapp_api.NaApiError:
-            self.rename_snapshot(volume_name,
-                                 snapshot_name,
-                                 DELETED_PREFIX + snapshot_name)
+        def _soft_delete_snapshot():
+            deleted_snapshot_name = DELETED_PREFIX + snapshot_name
+            try:
+                self.rename_snapshot(volume_name, snapshot_name,
+                                     deleted_snapshot_name)
+            except netapp_api.api.NaApiError as error:
+                if error.code != netapp_api.EREST_ENTRY_NOT_FOUND:
+                    raise
+                LOG.debug('Snapshot %(snapshot)s on volume %(volume)s not '
+                          'found.', {'snapshot': snapshot_name,
+                                     'volume': volume_name})
+                return
             msg = _('Soft-deleted snapshot %(snapshot)s on volume %(volume)s.')
             msg_args = {'snapshot': snapshot_name, 'volume': volume_name}
             LOG.info(msg, msg_args)
 
             # Snapshots are locked by clone(s), so split the clone(s)
             snapshot_children = self.get_clone_children_for_snapshot(
-                volume_name, snapshot_name)
+                volume_name, deleted_snapshot_name)
             for snapshot_child in snapshot_children:
                 self.volume_clone_split_start(snapshot_child['name'])
+
+        if soft_only:
+            _soft_delete_snapshot()
+        else:
+            try:
+                self.delete_snapshot(volume_name, snapshot_name)
+            except netapp_api.api.NaApiError:
+                _soft_delete_snapshot()
 
     @na_utils.trace
     def rename_snapshot(self, volume_name, snapshot_name, new_snapshot_name):
