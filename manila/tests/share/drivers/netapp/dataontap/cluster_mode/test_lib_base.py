@@ -37,6 +37,7 @@ from manila.share import configuration
 from manila.share import driver
 from manila.share.drivers.netapp.dataontap.client import api as netapp_api
 from manila.share.drivers.netapp.dataontap.client import client_cmode
+from manila.share.drivers.netapp.dataontap.client import client_cmode_rest
 from manila.share.drivers.netapp.dataontap.cluster_mode import data_motion
 from manila.share.drivers.netapp.dataontap.cluster_mode import lib_base
 from manila.share.drivers.netapp.dataontap.cluster_mode import performance
@@ -2839,6 +2840,43 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
                 fake.SHARE_INSTANCE_NAME)
         if split is False:
             vserver_client.volume_clone_split_start.assert_not_called()
+
+    @ddt.data(None, 'custom_snapshot')
+    def test_snapshot_clone_real_rest_soft_only(self, provider_location):
+        options = copy.deepcopy(fake.PROVISIONING_OPTIONS)
+        self.mock_object(self.library, '_get_provisioning_options_for_share',
+                         mock.Mock(return_value=options))
+        client = mock.create_autospec(client_cmode_rest.NetAppRestClient,
+                                      instance=True)
+        method = client_cmode_rest.NetAppRestClient.soft_delete_snapshot
+        client.attach_mock(mock.Mock(wraps=method.__get__(client)),
+                           'soft_delete_snapshot')
+        client.get_clone_children_for_snapshot.return_value = []
+        snapshot = copy.deepcopy(fake.SNAPSHOT)
+        snapshot['provider_location'] = provider_location
+        snapshot['size'] = fake.SHARE_INSTANCE['size']
+
+        self.library._allocate_container_from_snapshot(
+            fake.SHARE_INSTANCE, snapshot, fake.VSERVER1, client, split=True)
+
+        child = self.library._get_backend_share_name(fake.SHARE_INSTANCE['id'])
+        name = (provider_location or
+                self.library._get_backend_snapshot_name(snapshot['id']))
+        deleted_name = client_cmode_rest.DELETED_PREFIX + name
+        client.soft_delete_snapshot.assert_called_once_with(
+            child, name, soft_only=True)
+        client.rename_snapshot.assert_called_once_with(
+            child, name, deleted_name)
+        client.get_clone_children_for_snapshot.assert_called_once_with(
+            child, deleted_name)
+        client.delete_snapshot.assert_not_called()
+        client.volume_clone_split_start.assert_called_once_with(child)
+        client.assert_has_calls([
+            mock.call.soft_delete_snapshot(child, name, soft_only=True),
+            mock.call.rename_snapshot(child, name, deleted_name),
+            mock.call.get_clone_children_for_snapshot(child, deleted_name),
+            mock.call.volume_clone_split_start(child),
+        ])
 
     def test_share_exists(self):
 

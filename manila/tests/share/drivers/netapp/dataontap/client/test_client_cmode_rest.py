@@ -7033,6 +7033,78 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
             fake.SHARE_NAME, fake.SNAPSHOT_NAME)
         self.assertFalse(mock_rename_snapshot.called)
 
+    @ddt.data(True, False)
+    def test_soft_delete_snapshot_rename(self, soft_only):
+        mock_delete = self.mock_object(self.client, 'delete_snapshot',
+                                       self._mock_api_error())
+        mock_rename = self.mock_object(self.client, 'rename_snapshot')
+        mock_get_children = self.mock_object(
+            self.client, 'get_clone_children_for_snapshot',
+            mock.Mock(return_value=fake.CDOT_CLONE_CHILDREN))
+        mock_split = self.mock_object(self.client, 'volume_clone_split_start')
+
+        self.client.soft_delete_snapshot(fake.SHARE_NAME, fake.SNAPSHOT_NAME,
+                                         soft_only=soft_only)
+
+        if soft_only:
+            mock_delete.assert_not_called()
+        else:
+            mock_delete.assert_called_once_with(
+                fake.SHARE_NAME, fake.SNAPSHOT_NAME)
+        deleted_name = client_cmode_rest.DELETED_PREFIX + fake.SNAPSHOT_NAME
+        mock_rename.assert_called_once_with(
+            fake.SHARE_NAME, fake.SNAPSHOT_NAME, deleted_name)
+        mock_get_children.assert_called_once_with(fake.SHARE_NAME,
+                                                  deleted_name)
+        mock_split.assert_has_calls([
+            mock.call(fake.CDOT_CLONE_CHILD_1),
+            mock.call(fake.CDOT_CLONE_CHILD_2),
+        ])
+
+    @ddt.data(True, False)
+    def test_soft_delete_snapshot_not_found(self, soft_only):
+        mock_delete = self.mock_object(self.client, 'delete_snapshot',
+                                       self._mock_api_error())
+        mock_rename = self.mock_object(
+            self.client, 'rename_snapshot',
+            self._mock_api_error(code=netapp_api.EREST_ENTRY_NOT_FOUND))
+        mock_get_children = self.mock_object(
+            self.client, 'get_clone_children_for_snapshot')
+        mock_split = self.mock_object(self.client, 'volume_clone_split_start')
+
+        self.client.soft_delete_snapshot(fake.SHARE_NAME, fake.SNAPSHOT_NAME,
+                                         soft_only=soft_only)
+
+        if soft_only:
+            mock_delete.assert_not_called()
+        else:
+            mock_delete.assert_called_once_with(
+                fake.SHARE_NAME, fake.SNAPSHOT_NAME)
+        mock_rename.assert_called_once_with(
+            fake.SHARE_NAME, fake.SNAPSHOT_NAME,
+            client_cmode_rest.DELETED_PREFIX + fake.SNAPSHOT_NAME)
+        mock_get_children.assert_not_called()
+        mock_split.assert_not_called()
+
+    @ddt.data(True, False)
+    def test_soft_delete_snapshot_rename_error(self, soft_only):
+        self.mock_object(self.client, 'delete_snapshot',
+                         self._mock_api_error())
+        error = netapp_api.api.NaApiError(code='unexpected', message='failure')
+        self.mock_object(self.client, 'rename_snapshot',
+                         mock.Mock(side_effect=error))
+        mock_get_children = self.mock_object(
+            self.client, 'get_clone_children_for_snapshot')
+        mock_split = self.mock_object(self.client, 'volume_clone_split_start')
+
+        raised = self.assertRaises(
+            netapp_api.api.NaApiError, self.client.soft_delete_snapshot,
+            fake.SHARE_NAME, fake.SNAPSHOT_NAME, soft_only=soft_only)
+
+        self.assertIs(error, raised)
+        mock_get_children.assert_not_called()
+        mock_split.assert_not_called()
+
     def test_volume_has_luns(self):
         mock_sr = self.mock_object(self.client, 'send_request')
         self.mock_object(self.client, '_has_records',
