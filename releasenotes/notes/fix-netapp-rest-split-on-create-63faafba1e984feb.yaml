@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed share creation from snapshots with the NetApp REST client when
+    ``netapp:split_clone_on_create`` is enabled. The REST client now accepts
+    ``soft_only=True`` and marks the inherited snapshot in the cloned volume
+    for deferred deletion without first attempting to delete it. This prevents
+    a ``TypeError`` before the clone split starts. Clone lookup after a snapshot
+    is renamed now uses the renamed snapshot name.
