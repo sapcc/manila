@@ -4063,6 +4063,12 @@ class NetAppCmodeFileStorageLibrary(object):
         if replica['replica_state'] == constants.REPLICA_STATE_OUT_OF_SYNC:
             dm_session.cleanup_previous_snapmirror_relationships(
                 replica, replica_list)
+        elif dm_session.has_leftover_source_snapmirrors(replica, replica_list):
+            # NOTE(carthaca): An in-sync replica can still carry a broken-off
+            # relationship left over from a promotion, if that promotion
+            # skipped the release because the host was unreachable.
+            dm_session.cleanup_previous_snapmirror_relationships(
+                replica, replica_list)
 
         return constants.REPLICA_STATE_IN_SYNC
 
