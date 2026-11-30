@@ -6799,6 +6799,7 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
                          mock.Mock(return_value=fake.FAKE_UUID))
         body_post = {
             'name': fake.VSERVER_NAME,
+            'language': netapp_utils.VSERVER_DEFAULT_LANGUAGE,
             'nsswitch.namemap': fake.FAKE_SERVER_SWITCH_NAME,
             'subtype': fake.FAKE_SUBTYPE,
             'ipspace.name': fake.IPSPACE_NAME,
@@ -6844,6 +6845,7 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
                          mock.Mock(return_value=fake.FAKE_UUID))
         body_post = {
             'name': fake.VSERVER_NAME,
+            'language': netapp_utils.VSERVER_DEFAULT_LANGUAGE,
             'nsswitch.namemap': fake.FAKE_SERVER_SWITCH_NAME,
             'subtype': fake.FAKE_SUBTYPE,
             'ipspace.name': fake.IPSPACE_NAME,

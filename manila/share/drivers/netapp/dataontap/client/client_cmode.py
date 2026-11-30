@@ -259,6 +259,9 @@ class NetAppCmodeClient(client_base.NetAppBaseClient):
         create_args = {
             'vserver-name': vserver_name,
         }
+        # A dp_destination SVM rejects any option beyond name/comment/ipspace.
+        if subtype != 'dp_destination':
+            create_args['language'] = na_utils.VSERVER_DEFAULT_LANGUAGE
         if root_volume_name:
             create_args['root-volume'] = root_volume_name
         if root_volume_aggregate_name:
