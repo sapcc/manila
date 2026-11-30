@@ -5137,10 +5137,12 @@ class NetAppRestClient(object):
         if ipspace_name:
             body['ipspace.name'] = ipspace_name
 
-        # A dp_destination SVM accepts only name/comment/ipspace at creation;
-        # aggregates and space-reporting options are rejected (and assigned
-        # separately by the caller).
+        # A dp_destination SVM accepts only name/comment/ipspace at creation
+        # (error 2621580); language, aggregates and space-reporting are
+        # rejected.
         if not is_dp_destination:
+            body['language'] = na_utils.VSERVER_DEFAULT_LANGUAGE
+
             body['aggregates'] = []
             for aggr_name in aggregate_names:
                 body['aggregates'].append({'name': aggr_name})

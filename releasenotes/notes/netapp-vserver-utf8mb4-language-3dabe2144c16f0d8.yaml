@@ -1,0 +1,13 @@
+---
+features:
+  - |
+    The NetApp ONTAP driver now creates every new Vserver (SVM) with the
+    ``utf8mb4`` language. New volumes (Manila shares) inherit this language
+    from the SVM, so file, directory, and qtree names may contain 4-byte
+    UTF-8 characters (Unicode characters outside the Basic Multilingual Plane)
+    and display correctly in multiprotocol (SMB and NFS) environments. This
+    requires ONTAP 9.5 or later and applies only to SVMs created after the
+    upgrade; existing SVMs and volumes keep their original language. SVM-DR
+    destination SVMs are unaffected, as they inherit their language from the
+    source SVM.
+

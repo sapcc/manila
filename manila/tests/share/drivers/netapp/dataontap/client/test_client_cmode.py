@@ -429,6 +429,7 @@ class NetAppClientCmodeTestCase(test.TestCase):
 
         vserver_create_args = {
             'vserver-name': fake.VSERVER_NAME,
+            'language': na_utils.VSERVER_DEFAULT_LANGUAGE,
             'root-volume-security-style': 'unix',
             'root-volume-aggregate': fake.ROOT_VOLUME_AGGREGATE_NAME,
             'root-volume': fake.ROOT_VOLUME_NAME,
@@ -468,6 +469,7 @@ class NetAppClientCmodeTestCase(test.TestCase):
 
         vserver_create_args = {
             'vserver-name': fake.VSERVER_NAME,
+            'language': na_utils.VSERVER_DEFAULT_LANGUAGE,
             'root-volume-security-style': 'unix',
             'root-volume-aggregate': fake.ROOT_VOLUME_AGGREGATE_NAME,
             'root-volume': fake.ROOT_VOLUME_NAME,
@@ -508,6 +510,7 @@ class NetAppClientCmodeTestCase(test.TestCase):
 
         vserver_create_args = {
             'vserver-name': fake.VSERVER_NAME,
+            'language': na_utils.VSERVER_DEFAULT_LANGUAGE,
             'root-volume-security-style': 'unix',
             'root-volume-aggregate': fake.ROOT_VOLUME_AGGREGATE_NAME,
             'root-volume': fake.ROOT_VOLUME_NAME,
