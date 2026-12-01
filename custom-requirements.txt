@@ -14,3 +14,6 @@ git+https://github.com/sapcc/keystoneauth.git@stable/2025.1-m3#egg=keystoneauth1
 
 # needs for osprofiler
 # jaeger-client # but the wheel for thrift does not build
+
+# needed for tooz coordination
+etcd3gw
