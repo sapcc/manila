@@ -4655,37 +4655,6 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
         mock_sr.assert_called_once_with('/name-services/ldap', 'post',
                                         body=body)
 
-    def test__create_ldap_client_insecure(self):
-        mock_dns = self.mock_object(self.client, 'configure_dns')
-        mock_sr = self.mock_object(self.client, 'send_request')
-        security_service = {
-            'domain': 'fake_domain',
-            'user': 'fake_user',
-            'ou': 'fake_ou',
-            'dns_ip': 'fake_ip',
-            'password': 'fake_password'
-        }
-
-        ad_domain = security_service.get('domain')
-        body = {
-            'port': '389',
-            'ldaps_enabled': False,
-            'session_security': 'none',
-            'schema': 'MS-AD-BIS',
-            'bind_dn': (security_service.get('user') + '@' + ad_domain),
-            'bind_password': security_service.get('password'),
-            'svm.name': fake.VSERVER_NAME,
-            'base_dn': security_service.get('ou'),
-            'ad_domain': security_service.get('domain'),
-        }
-
-        self.client._create_ldap_client(security_service,
-                                        vserver_name=fake.VSERVER_NAME,
-                                        secure=False)
-        mock_dns.assert_called_once_with(security_service)
-        mock_sr.assert_called_once_with('/name-services/ldap', 'post',
-                                        body=body)
-
     def test__create_ldap_client_ad_user_already_has_domain(self):
         # The 'user' field may already carry the UPN suffix; the bind_dn must
         # not end up as 'user@domain@domain'.
@@ -5146,6 +5115,8 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
 
         body = {
             'security.advertised_kdc_encryptions': ['aes-128', 'aes-256'],
+            'security.session_security': 'sign',
+            'security.use_ldaps': True,
         }
         self.client.send_request.assert_called_once_with(
             f'/protocols/cifs/services/{fake.FAKE_UUID}',
@@ -5162,6 +5133,8 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
 
         body = {
             'security.advertised_kdc_encryptions': ['des', 'rc4'],
+            'security.session_security': 'sign',
+            'security.use_ldaps': True,
         }
         self.client.send_request.assert_called_once_with(
             f'/protocols/cifs/services/{fake.FAKE_UUID}',
@@ -7493,42 +7466,7 @@ class NetAppRestCmodeClientTestCase(test.TestCase):
         self.client.configure_ldap(fake.LDAP_AD_SECURITY_SERVICE, 30,
                                    fake.VSERVER_NAME)
         mock_ldap.assert_called_once_with(fake.LDAP_AD_SECURITY_SERVICE,
-                                          vserver_name=fake.VSERVER_NAME,
-                                          secure=True)
-
-    def test_configure_ldap_falls_back_to_insecure(self):
-        # Secure create fails (e.g. AD without an LDAPS/636 listener) -> delete
-        # the half-made client, recreate insecure.
-        mock_create = self.mock_object(
-            self.client, '_create_ldap_client',
-            mock.Mock(side_effect=[
-                netapp_api.api.NaApiError(message='Unable to start LDAPS'),
-                None]))
-        mock_delete = self.mock_object(self.client, '_delete_ldap_client')
-
-        self.client.configure_ldap(fake.LDAP_AD_SECURITY_SERVICE, 30,
-                                   fake.VSERVER_NAME)
-
-        mock_create.assert_has_calls([
-            mock.call(fake.LDAP_AD_SECURITY_SERVICE,
-                      vserver_name=fake.VSERVER_NAME, secure=True),
-            mock.call(fake.LDAP_AD_SECURITY_SERVICE,
-                      vserver_name=fake.VSERVER_NAME, secure=False)])
-        mock_delete.assert_called_once_with(vserver_name=fake.VSERVER_NAME)
-
-    def test_configure_ldap_insecure_also_fails_raises(self):
-        # A genuine misconfig fails both attempts; the second error surfaces.
-        self.mock_object(
-            self.client, '_create_ldap_client',
-            mock.Mock(side_effect=[
-                netapp_api.api.NaApiError(message='secure fail'),
-                netapp_api.api.NaApiError(message='plaintext fail too')]))
-        self.mock_object(self.client, '_delete_ldap_client')
-
-        self.assertRaises(netapp_api.api.NaApiError,
-                          self.client.configure_ldap,
-                          fake.LDAP_AD_SECURITY_SERVICE, 30,
-                          fake.VSERVER_NAME)
+                                          vserver_name=fake.VSERVER_NAME)
 
     def test_configure_active_directory_error(self):
         self.mock_object(self.client, 'configure_dns')

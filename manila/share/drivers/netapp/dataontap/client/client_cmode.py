@@ -2147,13 +2147,13 @@ class NetAppCmodeClient(client_base.NetAppBaseClient):
             return True
 
         # we try 3 times for each set of configurations with wait time of 3
-        # seconds inbetween
-        # config set 1 (attempt 0-2):  secure, with pref dc/site (if set)
-        # config set 2 (attempt 3-5):  insecure, with pref dc/site (if set)
-        # config set 3 (attempt 6-8):  insecure, with dc discovery mode 'all'
-        # config set 4 (attempt 9-11): secure, with dc discovery mode 'all'
+        # seconds inbetween. All AD LDAP backends support LDAPS, so every
+        # attempt uses the secure (LDAPS + signing) config; only the
+        # domain-controller discovery varies.
+        # config set 1 (attempt 0-2): with pref dc/site (if set)
+        # config set 2 (attempt 3-5): with dc discovery mode 'all'
         cifs_exc = None
-        for attempt in range(12):
+        for attempt in range(6):
             try:
                 if try_create_cifs_server():
                     return
@@ -2162,19 +2162,13 @@ class NetAppCmodeClient(client_base.NetAppBaseClient):
                 cifs_exc = e
             time.sleep(3)
             if attempt == 2:
-                self.configure_cifs_aes_encryption(aes_encryption,
-                                                   secure=False)
-            if attempt == 5:
                 # cifs-domain-server-discovery-mode 'all'
                 self.configure_cifs_options()
                 self.remove_preferred_dcs(security_service)
-            if attempt == 8:
-                self.configure_cifs_aes_encryption(aes_encryption,
-                                                   secure=True)
         if cifs_exc:
             raise cifs_exc
         raise exception.CifsServerSetupFailed(
-            _('Cannot setup CIFS server after 12 attempts.'))
+            _('Cannot setup CIFS server after 6 attempts.'))
 
     @na_utils.trace
     def modify_active_directory_security_service(
@@ -2562,7 +2556,7 @@ class NetAppCmodeClient(client_base.NetAppBaseClient):
                     raise exception.NetAppException(msg % e.message)
 
     @na_utils.trace
-    def configure_cifs_aes_encryption(self, aes_encryption, secure=True):
+    def configure_cifs_aes_encryption(self, aes_encryption):
         if self.features.AES_ENCRYPTION_TYPES:
             if aes_encryption:
                 api_args = {
@@ -2580,12 +2574,9 @@ class NetAppCmodeClient(client_base.NetAppBaseClient):
                     'true' if aes_encryption else 'false'),
             }
 
-        if not secure:
-            api_args['use-ldaps-for-ad-ldap'] = 'false'
-            api_args['session-security-for-ad-ldap'] = 'none'
-        else:
-            api_args['use-ldaps-for-ad-ldap'] = 'true'
-            api_args['session-security-for-ad-ldap'] = 'sign'
+        # All AD LDAP backends support LDAPS; always require LDAPS + signing.
+        api_args['use-ldaps-for-ad-ldap'] = 'true'
+        api_args['session-security-for-ad-ldap'] = 'sign'
 
         try:
             self.send_request('cifs-security-modify', api_args)
