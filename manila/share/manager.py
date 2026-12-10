@@ -1065,9 +1065,17 @@ class ShareManager(manager.SchedulerDependentManager):
                         error("Cannot choose compatible share server: %s",
                               e)
 
+            # NOTE: drivers may report encryption_support either as a single
+            # string (e.g. "share_server") or as a list of supported modes
+            # (e.g. ["share_server"]). Normalize to a list so membership
+            # checks behave consistently and avoid accidental substring
+            # matches on a bare string.
+            driver_encryption_support = self.driver.encryption_support
+            if isinstance(driver_encryption_support, str):
+                driver_encryption_support = [driver_encryption_support]
             share_server_should_be_encrypted = (
-                (encryption_key_ref and self.driver.encryption_support) and
-                ("share_server" in self.driver.encryption_support))
+                (encryption_key_ref and driver_encryption_support) and
+                ("share_server" in driver_encryption_support))
 
             app_cred = None
             if not compatible_share_server:

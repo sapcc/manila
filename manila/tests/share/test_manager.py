@@ -3818,8 +3818,15 @@ class ShareManagerTestCase(test.TestCase):
             self.context, [fake_share_server], share.instance,
             snapshot=None, share_group=None, encryption_key_ref=None)
 
-    @ddt.data(True, False)
-    def test_provide_share_server_encryption_key_ref(self, acl_error):
+    @ddt.data(
+        (True, ['share_server']),
+        (False, ['share_server']),
+        (True, 'share_server'),
+        (False, 'share_server'),
+    )
+    @ddt.unpack
+    def test_provide_share_server_encryption_key_ref(self, acl_error,
+                                                     encryption_support):
         fake_share_network = db_utils.create_share_network(id='fake_sn_id')
         fake_share_net_subnets = [db_utils.create_share_network_subnet(
             id='fake_sns_id', share_network_id=fake_share_network['id']
@@ -3831,7 +3838,7 @@ class ShareManagerTestCase(test.TestCase):
         )
         share = db_utils.create_share(encryption_key_ref='fake_ref')
 
-        self.share_manager.driver.encryption_support = ['share_server']
+        self.share_manager.driver.encryption_support = encryption_support
 
         db_method_mock = self.mock_object(
             db, 'share_network_subnets_get_all_by_availability_zone_id',
