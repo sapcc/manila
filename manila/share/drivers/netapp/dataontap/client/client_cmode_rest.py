@@ -4529,19 +4529,10 @@ class NetAppRestClient(object):
     def configure_ldap(self, security_service, timeout=30, vserver_name=None):
         """Configure a secure (LDAPS + signing) LDAP client on the Vserver.
 
-        Fall back to plaintext if the secure create fails (e.g. AD without an
-        LDAPS listener). A genuine misconfig fails the plaintext retry too and
-        surfaces to the caller.
+        All AD LDAP backends support LDAPS, so there is no plaintext fallback;
+        a genuine misconfig surfaces to the caller.
         """
-        try:
-            self._create_ldap_client(security_service,
-                                     vserver_name=vserver_name, secure=True)
-        except netapp_api.api.NaApiError as e:
-            LOG.warning("Secure LDAP client creation failed (%s); retrying "
-                        "without LDAPS/signing.", e.message)
-            self._delete_ldap_client(vserver_name=vserver_name)
-            self._create_ldap_client(security_service,
-                                     vserver_name=vserver_name, secure=False)
+        self._create_ldap_client(security_service, vserver_name=vserver_name)
 
     @staticmethod
     def _build_ad_bind_dn(user, ad_domain):
@@ -4549,18 +4540,6 @@ class NetAppRestClient(object):
         if not user or '@' in user:
             return user
         return '%s@%s' % (user, ad_domain)
-
-    @na_utils.trace
-    def _delete_ldap_client(self, vserver_name=None):
-        """Delete the LDAP client config, tolerating 'not found'."""
-        svm_uuid = self._get_unique_svm_by_name(vserver_name)
-        try:
-            self.send_request(f'/name-services/ldap/{svm_uuid}', 'delete')
-        except netapp_api.api.NaApiError as e:
-            if e.code != netapp_api.EREST_ENTRY_NOT_FOUND:
-                LOG.warning("Could not delete LDAP client on %(svm)s: "
-                            "%(err)s", {'svm': vserver_name,
-                                        'err': e.message})
 
     @na_utils.trace
     def configure_certificates(self, vserver_name=None):
@@ -4752,8 +4731,8 @@ class NetAppRestClient(object):
                 raise exception.NetAppException(msg % security_service['type'])
 
     @na_utils.trace
-    def _build_ldap_client_body(self, security_service, secure=True):
-        """Build the /name-services/ldap body (secure: LDAPS 636, else 389)."""
+    def _build_ldap_client_body(self, security_service):
+        """Build the /name-services/ldap body (always LDAPS 636 + signing)."""
         ad_domain = security_service.get('domain')
         ldap_servers = security_service.get('server')
         ldap_schema = 'RFC-2307'
@@ -4784,19 +4763,12 @@ class NetAppRestClient(object):
             body['bind_as_cifs_server'] = True
             body.pop('bind_password')
 
-        if secure:
-            body.update({
-                'port': '636',
-                'ldaps_enabled': True,
-                'session_security': 'sign',
-                'try_channel_binding': True,
-            })
-        else:
-            body.update({
-                'port': '389',
-                'ldaps_enabled': False,
-                'session_security': 'none',
-            })
+        body.update({
+            'port': '636',
+            'ldaps_enabled': True,
+            'session_security': 'sign',
+            'try_channel_binding': True,
+        })
 
         if security_service.get('ou'):
             body['base_dn'] = security_service['ou']
@@ -4813,11 +4785,10 @@ class NetAppRestClient(object):
         return body
 
     @na_utils.trace
-    def _create_ldap_client(self, security_service, vserver_name=None,
-                            secure=True):
+    def _create_ldap_client(self, security_service, vserver_name=None):
         # Build (and validate) the body before any side effect, so a bad
         # security service fails without a half-applied DNS change.
-        body = self._build_ldap_client_body(security_service, secure=secure)
+        body = self._build_ldap_client_body(security_service)
 
         if security_service.get('dns_ip'):
             self.configure_dns(security_service)
@@ -4829,21 +4800,12 @@ class NetAppRestClient(object):
 
     @na_utils.trace
     def modify_ldap(self, new_security_service, current_security_service):
-        """Modify the LDAP client (secure-first, as in configure_ldap)."""
+        """Modify the LDAP client (always LDAPS + signing)."""
         svm_uuid = self._get_unique_svm_by_name(self.vserver)
 
-        try:
-            body = self._build_ldap_client_body(new_security_service,
-                                                secure=True)
-            self.send_request(f'/name-services/ldap/{svm_uuid}', 'patch',
-                              body=body)
-        except netapp_api.api.NaApiError as e:
-            LOG.warning("Secure LDAP modify failed (%s); retrying without "
-                        "LDAPS/signing.", e.message)
-            body = self._build_ldap_client_body(new_security_service,
-                                                secure=False)
-            self.send_request(f'/name-services/ldap/{svm_uuid}', 'patch',
-                              body=body)
+        body = self._build_ldap_client_body(new_security_service)
+        self.send_request(f'/name-services/ldap/{svm_uuid}', 'patch',
+                          body=body)
 
     @na_utils.trace
     def update_kerberos_realm(self, security_service):
@@ -4972,6 +4934,10 @@ class NetAppRestClient(object):
                 'security.advertised_kdc_encryptions': (
                     ['aes-128', 'aes-256'] if aes_encryption else
                     ['des', 'rc4']),
+                # All AD LDAP backends support LDAPS; always require LDAPS +
+                # signing. Mirrors the ZAPI client.
+                'security.session_security': 'sign',
+                'security.use_ldaps': True,
             }
 
             self.send_request(
