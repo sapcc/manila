@@ -1716,6 +1716,43 @@ class DataMotionSession(object):
                     "be in a SnapMirror relationship.") % dest_volume_name
             LOG.warning(msg)
 
+    def has_leftover_source_snapmirrors(self, replica, replica_list):
+        """Check for stale relationships where replica is still the source."""
+        src_vol_name, src_vserver, src_backend = (
+            self.get_backend_info_for_share(replica))
+        try:
+            src_client = get_client_for_backend(src_backend,
+                                                vserver_name=src_vserver)
+        except Exception:
+            LOG.debug('Could not reach source backend %(backend)s to check '
+                      'for leftover snapmirror relationships for replica '
+                      '%(replica)s.',
+                      {'backend': src_backend, 'replica': replica['id']})
+            return False
+
+        # Only pairings with other known replicas are ours to clean up.
+        expected_dest_volumes = {
+            self.get_backend_info_for_share(r)[0]
+            for r in replica_list if r['id'] != replica['id']}
+
+        try:
+            destinations = src_client.get_snapmirror_destinations(
+                source_vserver=src_vserver, source_volume=src_vol_name)
+        except netapp_api.NaApiError:
+            LOG.exception('Error listing snapmirror destinations for replica '
+                          '%s.', replica['id'])
+            return False
+
+        for destination in destinations:
+            if destination.get('destination-volume') in expected_dest_volumes:
+                LOG.debug('Found leftover source snapmirror relationship for '
+                          'replica %(replica)s to destination volume '
+                          '%(vol)s.',
+                          {'replica': replica['id'],
+                           'vol': destination.get('destination-volume')})
+                return True
+        return False
+
     def cleanup_previous_snapmirror_relationships(self, replica, replica_list):
         """Cleanup previous snapmirrors relationships for replica."""
         LOG.debug("Cleaning up old snapmirror relationships for replica %s.",
