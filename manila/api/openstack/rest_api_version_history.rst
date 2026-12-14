@@ -502,3 +502,8 @@ user documentation.
 2.100
 -----
   Added Share Server Replica APIs.
+
+2.101
+-----
+  Added ``dns_name`` and ``dns_domain`` fields to export location API
+  responses when the share has DNS metadata set.
