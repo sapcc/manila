@@ -3698,6 +3698,37 @@ class ShareAPITestCase(test.TestCase):
         self.assertRaises(exception.InvalidShare,
                           self.api.extend, self.context, share, new_size)
 
+    def test_extend_active_replica_in_error_allowed(self):
+        # An 'error'-status share whose active replica is only flagged by a
+        # storage-side event is allowed to extend (manager re-checks health).
+        self._setup_extend_mocks(False)
+        share = db_utils.create_share(
+            status=constants.STATUS_ERROR,
+            replica_state=constants.REPLICA_STATE_ACTIVE,
+            size=100)
+        new_size = 123
+        self.mock_object(self.api, 'update')
+        self.mock_object(self.api.scheduler_rpcapi, 'extend_share')
+        self.mock_object(quota.QUOTAS, 'reserve')
+        self.mock_object(share_types, 'get_share_type')
+        self.mock_object(share_types, 'provision_filter_on_size')
+        self.mock_object(self.api, '_get_request_spec_dict')
+
+        self.api.extend(self.context, share, new_size)
+
+        self.api.scheduler_rpcapi.extend_share.assert_called_once_with(
+            self.context, share['id'], new_size, mock.ANY, mock.ANY)
+
+    def test_extend_error_non_active_replica_rejected(self):
+        # An 'error' share that is NOT an active replica stays blocked.
+        share = db_utils.create_share(
+            status=constants.STATUS_ERROR,
+            replica_state=constants.REPLICA_STATE_IN_SYNC)
+        new_size = 123
+
+        self.assertRaises(exception.InvalidShare,
+                          self.api.extend, self.context, share, new_size)
+
     def test_extend_invalid_task_state(self):
         share = db_utils.create_share(
             status=constants.STATUS_AVAILABLE,
@@ -3870,6 +3901,28 @@ class ShareAPITestCase(test.TestCase):
     def test_shrink_invalid_status(self):
         invalid_status = 'fake'
         share = db_utils.create_share(status=invalid_status)
+
+        self.assertRaises(exception.InvalidShare,
+                          self.api.shrink, self.context, share, 123)
+
+    def test_shrink_active_replica_in_error_allowed(self):
+        share = db_utils.create_share(
+            status=constants.STATUS_ERROR,
+            replica_state=constants.REPLICA_STATE_ACTIVE,
+            size=100)
+        new_size = 50
+        self.mock_object(self.api, 'update')
+        self.mock_object(self.api.share_rpcapi, 'shrink_share')
+
+        self.api.shrink(self.context, share, new_size)
+
+        self.api.share_rpcapi.shrink_share.assert_called_once_with(
+            self.context, share, new_size)
+
+    def test_shrink_error_non_active_replica_rejected(self):
+        share = db_utils.create_share(
+            status=constants.STATUS_ERROR,
+            replica_state=constants.REPLICA_STATE_IN_SYNC)
 
         self.assertRaises(exception.InvalidShare,
                           self.api.shrink, self.context, share, 123)

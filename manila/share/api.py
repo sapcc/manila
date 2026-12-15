@@ -2926,6 +2926,23 @@ class API(base.Base):
             }
             raise exception.ShareBusyException(reason=msg)
 
+    @staticmethod
+    def _is_active_replica_in_error(share):
+        """True if the share's (active) instance is an 'active' replica in error.
+
+        A share whose active replica was flagged 'error' by a storage-side
+        event (not by an in-flight Manila operation - that is gated separately
+        by ``_check_is_share_busy``) is still fully functional on the backend.
+        Blocking resize on it only strands the customer. The manager re-checks
+        the active replica's health before actually performing the resize, so
+        letting this case through here is safe: a genuinely broken volume makes
+        the driver operation fail into the usual ``*_error`` status.
+        """
+        instance = share.get('instance') or {}
+        return (share['status'] == constants.STATUS_ERROR
+                and instance.get('replica_state') ==
+                constants.REPLICA_STATE_ACTIVE)
+
     def _is_share_in_migration(self, share):
         if share.task_state in [
             constants.TASK_STATE_MIGRATION_STARTING,
@@ -2977,7 +2994,13 @@ class API(base.Base):
             valid_statuses.append(constants.STATUS_MIGRATING)
             valid_statuses.append(constants.STATUS_SERVER_MIGRATING)
 
-        if share['status'] not in valid_statuses:
+        # Allow extend when the active replica is merely flagged 'error' by a
+        # storage-side event (the share is otherwise healthy). The manager
+        # re-checks the active replica's health before performing the extend.
+        active_replica_in_error = self._is_active_replica_in_error(share)
+
+        if (share['status'] not in valid_statuses
+                and not active_replica_in_error):
             msg_params = {
                 'valid_status': ", ".join(valid_statuses),
                 'share_id': share['id'],
@@ -3100,7 +3123,11 @@ class API(base.Base):
                           constants.STATUS_SHRINKING_ERROR,
                           constants.STATUS_SHRINKING_POSSIBLE_DATA_LOSS_ERROR)
 
-        if status not in valid_statuses:
+        # As with extend, allow shrink when the active replica is only flagged
+        # 'error' by a storage-side event; the manager re-checks health first.
+        active_replica_in_error = self._is_active_replica_in_error(share)
+
+        if status not in valid_statuses and not active_replica_in_error:
             msg_params = {
                 'valid_status': ", ".join(valid_statuses),
                 'share_id': share['id'],

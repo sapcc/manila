@@ -164,6 +164,10 @@ class NetAppCmodeSingleSvmShareDriver(driver.ShareDriver):
             share_server=share_server,
             skip_conf_snapmirror_schedule=skip_conf_snapmirror_schedule)
 
+    def get_active_replica_status(self, context, replica, share_server=None):
+        return self.library.get_active_replica_status(
+            context, replica, share_server=share_server)
+
     def create_replicated_snapshot(self, context, replica_list,
                                    replica_snapshots, share_server=None):
         return self.library.create_replicated_snapshot(

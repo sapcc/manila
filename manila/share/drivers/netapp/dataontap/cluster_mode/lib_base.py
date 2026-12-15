@@ -4066,6 +4066,61 @@ class NetAppCmodeFileStorageLibrary(object):
 
         return constants.REPLICA_STATE_IN_SYNC
 
+    def get_active_replica_status(self, context, replica, share_server=None):
+        """Read-only health probe of an 'active' replica stuck in error.
+
+        Inspects the active instance's own SVM and volume; it does not touch
+        SnapMirror. Returns:
+          - STATUS_AVAILABLE: the SVM is present on this backend and the volume
+            exists and is read-write (a healthy source) - safe to act on.
+          - STATUS_ERROR: a confirmed problem - the SVM is not on the backend
+            Manila has it on (e.g. it was migrated to another cluster without
+            Manila's host being updated: the "Vserver not found" condition), or
+            the volume is missing or is a 'dp' (read-only destination) volume.
+          - None: the backend could not be reached / an unexpected error - state
+            left untouched.
+        """
+        share_name = self._get_backend_share_name(replica['id'])
+        try:
+            vserver, vserver_client = self._get_vserver(
+                share_server=share_server)
+        except Exception:
+            LOG.exception(
+                "Could not resolve vserver for active replica %s.",
+                replica['id'])
+            return None
+
+        try:
+            # The SVM must actually exist on the backend Manila points at. If it
+            # does not, Manila's recorded host is out of step with where the
+            # backend put the SVM (migrated elsewhere) - every driver op would
+            # fail with "Vserver not found". This is a real, actionable problem,
+            # not a transient blip, so it must NOT be treated as healthy nor as
+            # "unknown" - report error so the resize guard refuses.
+            if not vserver_client.vserver_exists(vserver):
+                LOG.warning(
+                    "Active replica %(id)s: vserver %(vs)s not found on its "
+                    "backend - Manila's host may be out of step with a backend "
+                    "SVM migration.",
+                    {'id': replica['id'], 'vs': vserver})
+                return constants.STATUS_ERROR
+            if not vserver_client.volume_exists(share_name):
+                # The active volume is genuinely gone - not a stale flag.
+                return constants.STATUS_ERROR
+            volume = vserver_client.get_volume(share_name)
+        except Exception:
+            # Backend unreachable or transient error: do not change the status.
+            LOG.exception(
+                "Could not probe active replica %s health.", replica['id'])
+            return None
+
+        # A healthy active (SnapMirror source) is a read-write volume. A 'dp'
+        # volume is a replication destination and must not be reported healthy
+        # as an active.
+        if volume.get('type') == 'rw':
+            return constants.STATUS_AVAILABLE
+        return constants.STATUS_ERROR
+
     @na_utils.trace
     def promote_replica(self, context, replica_list, replica, access_rules,
                         share_server=None, quiesce_wait_time=None):

@@ -5981,6 +5981,99 @@ class ShareManagerTestCase(test.TestCase):
                                   (['INFO', 'share.extend.start'],
                                    ['INFO', 'share.extend.end']))
 
+    def test_extend_share_active_replica_in_error_healthy(self):
+        # active replica flagged 'error' but driver confirms it healthy ->
+        # the extend proceeds.
+        share_type = db_utils.create_share_type()
+        share = db_utils.create_share(
+            share_type_id=share_type['id'],
+            status=constants.STATUS_ERROR,
+            replica_state=constants.REPLICA_STATE_ACTIVE)
+        share_id = share['id']
+        manager = self.share_manager
+        self.mock_object(manager, 'driver')
+        self.mock_object(manager.db, 'share_get',
+                         mock.Mock(return_value=share))
+        self.mock_object(manager.db, 'share_update',
+                         mock.Mock(return_value=share))
+        self.mock_object(quota.QUOTAS, 'commit')
+        self.mock_object(manager.driver, 'extend_share')
+        self.mock_object(manager.driver, 'get_active_replica_status',
+                         mock.Mock(return_value=constants.STATUS_AVAILABLE))
+        self.mock_object(manager, '_get_share_server',
+                         mock.Mock(return_value='fake'))
+
+        manager.extend_share(self.context, share_id, 123, {})
+
+        manager.driver.get_active_replica_status.assert_called_once()
+        self.assertTrue(manager.driver.extend_share.called)
+
+    def test_extend_share_active_replica_in_error_unhealthy(self):
+        # active replica flagged 'error' and driver cannot confirm health ->
+        # refuse: no extend attempted, a user message is created, status kept.
+        share_type = db_utils.create_share_type()
+        share = db_utils.create_share(
+            share_type_id=share_type['id'],
+            status=constants.STATUS_ERROR,
+            replica_state=constants.REPLICA_STATE_ACTIVE)
+        share_id = share['id']
+        manager = self.share_manager
+        self.mock_object(manager, 'driver')
+        self.mock_object(manager.db, 'share_get',
+                         mock.Mock(return_value=share))
+        self.mock_object(quota.QUOTAS, 'rollback')
+        self.mock_object(manager.driver, 'extend_share')
+        self.mock_object(manager.driver, 'get_active_replica_status',
+                         mock.Mock(return_value=constants.STATUS_ERROR))
+        self.mock_object(manager.message_api, 'create')
+        self.mock_object(manager, '_get_share_server',
+                         mock.Mock(return_value='fake'))
+
+        self.assertRaises(
+            exception.ShareExtendingError,
+            manager.extend_share, self.context, share_id, 123, {})
+
+        self.assertFalse(manager.driver.extend_share.called)
+        self.assertTrue(manager.message_api.create.called)
+
+    def test_extend_share_entered_in_error_failure_stays_plain_error(self):
+        # Entered in 'error', health check passed so the extend proceeded, but
+        # the driver extend then FAILED. It must land back in plain 'error'
+        # (one-shot), NOT 'extending_error' - otherwise a force-extend retry
+        # could loop. See manager.extend_share one-shot note.
+        share_type = db_utils.create_share_type()
+        share = db_utils.create_share(
+            share_type_id=share_type['id'],
+            status=constants.STATUS_ERROR,
+            replica_state=constants.REPLICA_STATE_ACTIVE)
+        share_id = share['id']
+        manager = self.share_manager
+        self.mock_object(manager, 'driver')
+        self.mock_object(manager.db, 'share_get',
+                         mock.Mock(return_value=share))
+        update_mock = self.mock_object(manager.db, 'share_update',
+                                       mock.Mock(return_value=share))
+        self.mock_object(quota.QUOTAS, 'rollback')
+        self.mock_object(manager.driver, 'get_active_replica_status',
+                         mock.Mock(return_value=constants.STATUS_AVAILABLE))
+        self.mock_object(manager.driver, 'extend_share',
+                         mock.Mock(side_effect=Exception('driver boom')))
+        self.mock_object(manager.message_api, 'create')
+        self.mock_object(manager, '_get_share_server',
+                         mock.Mock(return_value='fake'))
+
+        self.assertRaises(
+            exception.ShareExtendingError,
+            manager.extend_share, self.context, share_id, 123, {})
+
+        # the failure status write must be plain STATUS_ERROR
+        status_writes = [c.args[-1].get('status')
+                         for c in update_mock.call_args_list
+                         if c.args and isinstance(c.args[-1], dict)
+                         and 'status' in c.args[-1]]
+        self.assertIn(constants.STATUS_ERROR, status_writes)
+        self.assertNotIn(constants.STATUS_EXTENDING_ERROR, status_writes)
+
     @ddt.data(
         (constants.STATUS_MIGRATING,
          constants.TASK_STATE_MIGRATION_DRIVER_IN_PROGRESS,

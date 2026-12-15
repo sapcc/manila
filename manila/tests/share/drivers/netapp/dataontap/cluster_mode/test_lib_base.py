@@ -6631,6 +6631,108 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
         self.assertEqual(constants.STATUS_ERROR,
                          replica['replica_state'])
 
+    def test_get_active_replica_status_healthy(self):
+        vserver_client = mock.Mock()
+        vserver_client.vserver_exists.return_value = True
+        vserver_client.volume_exists.return_value = True
+        vserver_client.get_volume.return_value = {'type': 'rw'}
+        self.mock_object(
+            self.library, '_get_vserver',
+            mock.Mock(return_value=(fake.VSERVER1, vserver_client)))
+        self.mock_object(self.library, '_get_backend_share_name',
+                         mock.Mock(return_value=fake.SHARE_NAME))
+
+        result = self.library.get_active_replica_status(
+            self.context, self.fake_replica,
+            share_server=fake.SHARE_SERVER)
+
+        self.assertEqual(constants.STATUS_AVAILABLE, result)
+        # The probe only inspects the active's own SVM/volume; it must not
+        # depend on a peer replica or a SnapMirror relationship (so it also
+        # heals a single-instance, never-replicated share).
+        self.assertFalse(vserver_client.get_snapmirrors.called)
+
+    def test_get_active_replica_status_vserver_missing(self):
+        # SVM not present on the backend Manila points at = the "Vserver not
+        # found" condition after an unfollowed backend SVM migration.
+        vserver_client = mock.Mock()
+        vserver_client.vserver_exists.return_value = False
+        self.mock_object(
+            self.library, '_get_vserver',
+            mock.Mock(return_value=(fake.VSERVER1, vserver_client)))
+        self.mock_object(self.library, '_get_backend_share_name',
+                         mock.Mock(return_value=fake.SHARE_NAME))
+
+        result = self.library.get_active_replica_status(
+            self.context, self.fake_replica,
+            share_server=fake.SHARE_SERVER)
+
+        self.assertEqual(constants.STATUS_ERROR, result)
+        self.assertFalse(vserver_client.volume_exists.called)
+
+    def test_get_active_replica_status_volume_missing(self):
+        vserver_client = mock.Mock()
+        vserver_client.vserver_exists.return_value = True
+        vserver_client.volume_exists.return_value = False
+        self.mock_object(
+            self.library, '_get_vserver',
+            mock.Mock(return_value=(fake.VSERVER1, vserver_client)))
+        self.mock_object(self.library, '_get_backend_share_name',
+                         mock.Mock(return_value=fake.SHARE_NAME))
+
+        result = self.library.get_active_replica_status(
+            self.context, self.fake_replica,
+            share_server=fake.SHARE_SERVER)
+
+        self.assertEqual(constants.STATUS_ERROR, result)
+        self.assertFalse(vserver_client.get_volume.called)
+
+    def test_get_active_replica_status_dp_volume(self):
+        vserver_client = mock.Mock()
+        vserver_client.vserver_exists.return_value = True
+        vserver_client.volume_exists.return_value = True
+        vserver_client.get_volume.return_value = {'type': 'dp'}
+        self.mock_object(
+            self.library, '_get_vserver',
+            mock.Mock(return_value=(fake.VSERVER1, vserver_client)))
+        self.mock_object(self.library, '_get_backend_share_name',
+                         mock.Mock(return_value=fake.SHARE_NAME))
+
+        result = self.library.get_active_replica_status(
+            self.context, self.fake_replica,
+            share_server=fake.SHARE_SERVER)
+
+        self.assertEqual(constants.STATUS_ERROR, result)
+
+    def test_get_active_replica_status_backend_unreachable(self):
+        self.mock_object(
+            self.library, '_get_vserver',
+            mock.Mock(side_effect=Exception('backend down')))
+        self.mock_object(self.library, '_get_backend_share_name',
+                         mock.Mock(return_value=fake.SHARE_NAME))
+
+        result = self.library.get_active_replica_status(
+            self.context, self.fake_replica,
+            share_server=fake.SHARE_SERVER)
+
+        self.assertIsNone(result)
+
+    def test_get_active_replica_status_probe_error_unknown(self):
+        # Reached the client but a probe call blew up -> None (leave as-is).
+        vserver_client = mock.Mock()
+        vserver_client.vserver_exists.side_effect = Exception('zapi boom')
+        self.mock_object(
+            self.library, '_get_vserver',
+            mock.Mock(return_value=(fake.VSERVER1, vserver_client)))
+        self.mock_object(self.library, '_get_backend_share_name',
+                         mock.Mock(return_value=fake.SHARE_NAME))
+
+        result = self.library.get_active_replica_status(
+            self.context, self.fake_replica,
+            share_server=fake.SHARE_SERVER)
+
+        self.assertIsNone(result)
+
     def test_create_replicated_snapshot(self):
         fake_replica_3 = copy.deepcopy(self.fake_replica_2)
         fake_replica_3['id'] = fake.SHARE_ID3
