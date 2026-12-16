@@ -6221,6 +6221,48 @@ class ShareManager(manager.SchedulerDependentManager):
         return current_original in (constants.STATUS_MIGRATING,
                                     constants.STATUS_SERVER_MIGRATING)
 
+    def _active_replica_resize_guard(self, context, share, share_instance,
+                                     share_server, action):
+        """For a resize of an 'error'-status share, verify the active replica.
+
+        The API allows extend/shrink to proceed when the active replica is
+        only flagged 'error' by a storage-side event. Before actually resizing,
+        re-check the active replica's health via the driver. Returns True if
+        the resize may proceed, False (after emitting a user message) if the
+        active replica is confirmed unhealthy or its health cannot be
+        determined - in which case the caller must not attempt the operation.
+
+        A share not in 'error' always proceeds (returns True).
+        """
+        if share['status'] != constants.STATUS_ERROR:
+            return True
+        if (share_instance.get('replica_state')
+                != constants.REPLICA_STATE_ACTIVE):
+            return True
+        try:
+            status = self.driver.get_active_replica_status(
+                context, share_instance, share_server=share_server)
+        except Exception:
+            LOG.exception("Could not verify active replica health for share "
+                          "%s before %s.", share['id'], action)
+            status = None
+        if status == constants.STATUS_AVAILABLE:
+            return True
+        msg = ("Refusing to %(action)s share %(share)s: its active replica is "
+               "in error and could not be confirmed healthy "
+               "(driver reported %(status)s).")
+        msg_args = {'action': action, 'share': share['id'], 'status': status}
+        LOG.warning(msg, msg_args)
+        self.message_api.create(
+            context,
+            (message_field.Action.EXTEND if action == 'extend'
+             else message_field.Action.SHRINK),
+            share['project_id'],
+            resource_type=message_field.Resource.SHARE,
+            resource_id=share['id'],
+            detail=message_field.Detail.UNKNOWN_ERROR)
+        return False
+
     @run_concurrently
     @add_hooks
     @utils.require_driver_initialized
@@ -6231,6 +6273,29 @@ class ShareManager(manager.SchedulerDependentManager):
         share_server = self._get_share_server(context, share_instance)
         project_id = share['project_id']
         user_id = share['user_id']
+
+        if not self._active_replica_resize_guard(
+                context, share, share_instance, share_server, 'extend'):
+            # Leave the share's existing 'error' status untouched; release the
+            # quota reservation we were handed.
+            QUOTAS.rollback(
+                context, reservations, project_id=project_id,
+                user_id=user_id,
+                share_type_id=share_instance['share_type_id'],
+            )
+            raise exception.ShareExtendingError(
+                reason="active replica is in error and not confirmed healthy",
+                share_id=share_id)
+
+        # If we let this extend proceed off a pre-existing 'error' status
+        # (active replica only flagged in error), a driver failure must land
+        # back in plain 'error' - NOT 'extending_error'. 'extending_error' is a
+        # valid force-extend starting status, so leaving it there would let a
+        # retrying caller (e.g. Castellum force-extend) spin a tight loop on a
+        # share that is not actually resizable. Plain 'error' instead sends the
+        # next attempt back through the health guard above, making this a
+        # one-shot per genuine health change rather than a loop.
+        entered_in_error = (share['status'] == constants.STATUS_ERROR)
 
         was_migrating, original_status = self._detect_migration_status(
             share, share_server)
@@ -6255,8 +6320,15 @@ class ShareManager(manager.SchedulerDependentManager):
                     was_migrating
                     and self._migration_still_running(
                         context, share, share_server))
-                error_status = (original_status if still_migrating
-                                else constants.STATUS_EXTENDING_ERROR)
+                if still_migrating:
+                    error_status = original_status
+                elif entered_in_error:
+                    # one-shot: fall back to plain 'error', not
+                    # 'extending_error' (see note above) so a retry re-hits the
+                    # health guard instead of looping via force-extend.
+                    error_status = constants.STATUS_ERROR
+                else:
+                    error_status = constants.STATUS_EXTENDING_ERROR
                 self.db.share_update(
                     context, share['id'],
                     {'status': error_status}
@@ -6313,6 +6385,19 @@ class ShareManager(manager.SchedulerDependentManager):
         was_migrating, original_status = self._detect_migration_status(
             share, share_server)
 
+        if not self._active_replica_resize_guard(
+                context, share, share_instance, share_server, 'shrink'):
+            # Leave the existing 'error' status untouched.
+            raise exception.ShareShrinkingError(
+                reason="active replica is in error and not confirmed healthy",
+                share_id=share_id)
+
+        # See the note in extend_share: if we proceeded off a pre-existing
+        # 'error' status, a failure must land back in plain 'error' (not
+        # 'shrinking_error', which is a valid force-shrink start status) so a
+        # retry re-hits the health guard rather than looping.
+        entered_in_error = (share['status'] == constants.STATUS_ERROR)
+
         self._notify_about_share_usage(context, share,
                                        share_instance, "shrink.start")
 
@@ -6327,6 +6412,9 @@ class ShareManager(manager.SchedulerDependentManager):
                     resource_type=message_field.Resource.SHARE,
                     resource_id=share['id'],
                     detail=message_field.Detail.DRIVER_FAILED_SHRINK)
+            elif entered_in_error and status == constants.STATUS_SHRINKING_ERROR:
+                # one-shot (see above): keep plain 'error', not shrinking_error.
+                status = constants.STATUS_ERROR
             LOG.warning(msg, resource=share)
             still_migrating = (
                 was_migrating

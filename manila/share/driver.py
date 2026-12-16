@@ -2988,6 +2988,32 @@ class ShareDriver(object):
         """
         raise NotImplementedError()
 
+    def get_active_replica_status(self, context, replica, share_server=None):
+        """Read-only health check for an 'active' replica stuck in error.
+
+        The periodic replica-state task never re-evaluates the 'active'
+        replica, so once an active instance lands in ``status=error`` (for
+        example because a storage-side event temporarily made Manila lose
+        track of the relationship) it stays in error until a manual fix, even
+        after the backend has recovered. This hook lets a driver report
+        whether the active replica is healthy again, so the manager can clear
+        the stale error without a disruptive promote.
+
+        This MUST be a read-only probe of the active instance itself. It must
+        not resync, resume, break or otherwise mutate SnapMirror (the active
+        is the replication source, not a destination).
+
+        :param context: request context.
+        :param replica: the active share replica (instance) to probe.
+        :param share_server: share server model or None.
+        :returns: ``constants.STATUS_AVAILABLE`` if the active replica is
+            healthy and its status may be cleared from error;
+            ``constants.STATUS_ERROR`` if it is confirmed still unhealthy;
+            or ``None`` if the driver cannot tell / does not implement the
+            probe, in which case the manager leaves the status untouched.
+        """
+        return None
+
     def share_server_migration_start(self, context, src_share_server,
                                      dest_share_server, shares, snapshots):
         """Starts migration of a given share server to another host.
