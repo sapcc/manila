@@ -3404,14 +3404,44 @@ class NetAppCmodeFileStorageLibrary(object):
             'options': provisioning_options
         }
 
+        # Detect DP volumes at runtime: some Manila volumes appear as active
+        # shares but are DP type on the backend (e.g. after DR promotion).
+        # ONTAP rejects RW-only attributes (space-guarantee, QoS, efficiency)
+        # on DP volumes, so we split into two calls.
+        try:
+            volume_info = vserver_client.get_volume(share_name)
+            is_dp_volume = volume_info.get('type') == 'dp'
+        except exception.StorageResourceNotFound:
+            is_dp_volume = False
+
+        # Build DP-safe subset: comment + snapshot/snapdir attributes only.
+        # replica=True suppresses space-guarantee and efficiency calls in
+        # modify_volume, both of which are rejected on DP volumes.
+        dp_safe_options = {k: v for k, v in provisioning_options.items()
+                           if k in ('snapshot_policy', 'hide_snapdir')}
         try:
             vserver_client.modify_volume(aggregate_name, share_name,
                                          comment=share_comment,
-                                         replica=is_replica,
-                                         **provisioning_options)
+                                         replica=True,
+                                         **dp_safe_options)
         except netapp_api.NaApiError:
-            LOG.warning('update share %(share)s on aggregate %(aggr)s with '
-                        'provisioning options %(options)s failed', modify_args)
+            LOG.warning('update share %(share)s on aggregate %(aggr)s '
+                        'with dp-safe options failed', modify_args)
+
+        # RW-only call: full provisioning options minus the already-applied
+        # dp-safe keys; skipped entirely for DP volumes.
+        if not is_dp_volume:
+            rw_options = {k: v for k, v in provisioning_options.items()
+                          if k not in ('snapshot_policy', 'hide_snapdir')}
+            try:
+                vserver_client.modify_volume(aggregate_name, share_name,
+                                             comment=None,
+                                             replica=is_replica,
+                                             **rw_options)
+            except netapp_api.NaApiError:
+                LOG.warning('update share %(share)s on aggregate %(aggr)s '
+                            'with provisioning options %(options)s failed',
+                            modify_args)
 
         # TODO(carthaca): change to 'is_readable' condition
         # non-active (i.e. 'dr') replicas do not have export locations

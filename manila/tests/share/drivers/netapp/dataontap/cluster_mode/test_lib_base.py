@@ -8694,6 +8694,7 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
         self.mock_object(
             self.library, '_get_cross_volume_dedupe_options',
             mock.Mock(return_value={}))
+        vserver_client.get_volume.return_value = {'type': 'rw'}
         mock_modify_volume = self.mock_object(
             vserver_client, 'modify_volume')
         mock_is_readable_replica = self.mock_object(
@@ -8729,12 +8730,19 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
 
         expected_options = copy.deepcopy(provisioning_options)
         expected_options['qos_policy_group'] = fake.QOS_POLICY_GROUP_NAME
-        mock_modify_volume.assert_called_once_with(
-            fake.POOL_NAME,
-            fake.SHARE_NAME,
-            replica=False,
-            comment=mock.ANY,
-            **expected_options)
+
+        # First call: DP-safe options only (comment + snapshot/snapdir)
+        dp_safe = {k: v for k, v in expected_options.items()
+                   if k in ('snapshot_policy', 'hide_snapdir')}
+        # Second call: RW-only options (all except snapshot/snapdir)
+        rw_only = {k: v for k, v in expected_options.items()
+                   if k not in ('snapshot_policy', 'hide_snapdir')}
+        mock_modify_volume.assert_has_calls([
+            mock.call(fake.POOL_NAME, fake.SHARE_NAME,
+                      comment='fake_comment', replica=True, **dp_safe),
+            mock.call(fake.POOL_NAME, fake.SHARE_NAME,
+                      comment=None, replica=False, **rw_only),
+        ])
 
         mock_is_readable_replica.assert_called_once_with(share)
         mock_set_max_files.assert_not_called()
@@ -8750,6 +8758,127 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
             replica=True)
 
         self.assertEqual(result, 'fake_export_location')
+
+    def test_update_share_dp_volume_skips_rw_options(self):
+        """DP volumes: only DP-safe modify_volume call is made."""
+        vserver_client = mock.Mock()
+        share = fake_share.fake_share_instance(id='s-1',
+                                               share_server=fake.VSERVER1)
+        self.mock_object(
+            self.library, '_get_vserver',
+            mock.Mock(return_value=(fake.VSERVER1, vserver_client)))
+        self.mock_object(
+            self.library, '_get_backend_share_name',
+            mock.Mock(return_value=fake.SHARE_NAME))
+        self.mock_object(
+            self.library, '_get_backend_share_comment',
+            mock.Mock(return_value='fake_comment'))
+        self.mock_object(
+            share_utils, 'extract_host',
+            mock.Mock(return_value=fake.POOL_NAME))
+        self.mock_object(
+            share_types, 'get_extra_specs_from_share',
+            mock.Mock(return_value=fake.EXTRA_SPEC_WITH_QOS))
+        provisioning_options = copy.deepcopy(fake.PROVISIONING_OPTIONS)
+        self.mock_object(
+            self.library, '_get_provisioning_options_for_share',
+            mock.Mock(return_value=provisioning_options))
+        self.mock_object(
+            self.library, '_get_logical_space_options',
+            mock.Mock(return_value={}))
+        self.mock_object(
+            qos_types, 'get_specs_from_share',
+            mock.Mock(return_value=None))
+        self.mock_object(
+            self.library, '_get_normalized_qos_type_specs',
+            mock.Mock(return_value=None))
+        self.mock_object(
+            self.library, '_modify_or_create_qos_for_existing_share',
+            mock.Mock(return_value=None))
+        self.mock_object(
+            self.library, '_get_provisioning_options_for_snap_attributes',
+            mock.Mock(return_value={}))
+        self.mock_object(
+            self.library, '_get_cross_volume_dedupe_options',
+            mock.Mock(return_value={}))
+        # Volume reports as DP type on the backend
+        vserver_client.get_volume.return_value = {'type': 'dp'}
+        mock_modify_volume = self.mock_object(vserver_client, 'modify_volume')
+        self.mock_object(
+            self.library, '_is_readable_replica',
+            mock.Mock(return_value=False))
+        self.mock_object(
+            self.library, '_create_export',
+            mock.Mock(return_value='fake_export_location'))
+
+        self.library.update_share(share, share_server=fake.VSERVER1)
+
+        # Only the DP-safe call must be made
+        self.assertEqual(1, mock_modify_volume.call_count)
+        call_kwargs = mock_modify_volume.call_args
+        self.assertEqual('fake_comment', call_kwargs[1]['comment'])
+        self.assertTrue(call_kwargs[1]['replica'])
+        # RW-only keys must not be present
+        for rw_key in ('thin_provisioned', 'dedup_enabled',
+                        'compression_enabled', 'qos_policy_group',
+                        'adaptive_qos_policy_group'):
+            self.assertNotIn(rw_key, call_kwargs[1])
+
+    def test_update_share_dp_volume_resource_not_found(self):
+        """StorageResourceNotFound during get_volume: treat as RW (safe)."""
+        vserver_client = mock.Mock()
+        share = fake_share.fake_share_instance(id='s-1',
+                                               share_server=fake.VSERVER1)
+        self.mock_object(
+            self.library, '_get_vserver',
+            mock.Mock(return_value=(fake.VSERVER1, vserver_client)))
+        self.mock_object(
+            self.library, '_get_backend_share_name',
+            mock.Mock(return_value=fake.SHARE_NAME))
+        self.mock_object(
+            self.library, '_get_backend_share_comment',
+            mock.Mock(return_value='fake_comment'))
+        self.mock_object(
+            share_utils, 'extract_host',
+            mock.Mock(return_value=fake.POOL_NAME))
+        self.mock_object(
+            share_types, 'get_extra_specs_from_share',
+            mock.Mock(return_value={}))
+        self.mock_object(
+            self.library, '_get_provisioning_options_for_share',
+            mock.Mock(return_value=copy.deepcopy(fake.PROVISIONING_OPTIONS)))
+        self.mock_object(
+            self.library, '_get_logical_space_options',
+            mock.Mock(return_value={}))
+        self.mock_object(
+            qos_types, 'get_specs_from_share',
+            mock.Mock(return_value=None))
+        self.mock_object(
+            self.library, '_get_normalized_qos_type_specs',
+            mock.Mock(return_value=None))
+        self.mock_object(
+            self.library, '_modify_or_create_qos_for_existing_share',
+            mock.Mock(return_value=None))
+        self.mock_object(
+            self.library, '_get_provisioning_options_for_snap_attributes',
+            mock.Mock(return_value={}))
+        self.mock_object(
+            self.library, '_get_cross_volume_dedupe_options',
+            mock.Mock(return_value={}))
+        vserver_client.get_volume.side_effect = (
+            exception.StorageResourceNotFound(name=fake.SHARE_NAME))
+        mock_modify_volume = self.mock_object(vserver_client, 'modify_volume')
+        self.mock_object(
+            self.library, '_is_readable_replica',
+            mock.Mock(return_value=False))
+        self.mock_object(
+            self.library, '_create_export',
+            mock.Mock(return_value='fake_export_location'))
+
+        self.library.update_share(share, share_server=fake.VSERVER1)
+
+        # Both calls should still be made (fallback to RW path)
+        self.assertEqual(2, mock_modify_volume.call_count)
 
     def test_update_share_mounts_with_mount_point_name(self):
         vserver_client = mock.Mock()
@@ -8861,6 +8990,7 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
             mock.Mock(return_value=fake.QOS_POLICY_GROUP_NAME))
         mock_modify_create_qos = self.mock_object(
             self.library, '_modify_or_create_qos_for_existing_share')
+        vserver_client.get_volume.return_value = {'type': 'rw'}
         mock_modify_volume = self.mock_object(vserver_client, 'modify_volume')
         self.mock_object(
             self.library, '_is_readable_replica',
@@ -8875,11 +9005,11 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
             share, fake.VSERVER1, normalized_specs, vserver_client)
         mock_modify_create_qos.assert_not_called()
         expected_options = {'qos_policy_group': fake.QOS_POLICY_GROUP_NAME}
-        mock_modify_volume.assert_called_once_with(
+        mock_modify_volume.assert_any_call(
             fake.POOL_NAME,
             fake.SHARE_NAME,
+            comment=None,
             replica=False,
-            comment='fake_comment',
             **expected_options)
 
     def test_update_share_with_adaptive_qos_type(self):
@@ -8936,6 +9066,7 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
             mock.Mock(return_value=fake.QOS_POLICY_GROUP_NAME))
         mock_modify_create_qos = self.mock_object(
             self.library, '_modify_or_create_qos_for_existing_share')
+        vserver_client.get_volume.return_value = {'type': 'rw'}
         mock_modify_volume = self.mock_object(vserver_client, 'modify_volume')
         self.mock_object(
             self.library, '_is_readable_replica',
@@ -8951,11 +9082,11 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
         mock_modify_create_qos.assert_not_called()
         expected_options = {
             'adaptive_qos_policy_group': fake.QOS_POLICY_GROUP_NAME}
-        mock_modify_volume.assert_called_once_with(
+        mock_modify_volume.assert_any_call(
             fake.POOL_NAME,
             fake.SHARE_NAME,
+            comment=None,
             replica=False,
-            comment='fake_comment',
             **expected_options)
 
     def test__check_volume_clone_split_completed(self):
