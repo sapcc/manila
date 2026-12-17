@@ -3028,9 +3028,9 @@ class NetAppRestClient(object):
         :param adaptive_qos_policy_group: name of the adaptive QoS policy.
         """
 
-        body = {
-            'guarantee': {'type': 'none' if thin_provisioned else 'volume'}
-        }
+        body = {}
+        if not replica:
+            body['guarantee'] = {'type': 'none' if thin_provisioned else 'volume'}
         if autosize_attributes:
             reset_val = str(autosize_attributes.get('reset', False)).lower()
             if reset_val == 'true':

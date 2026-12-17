@@ -3344,7 +3344,7 @@ class NetAppCmodeClient(client_base.NetAppBaseClient):
                     'volume-space-attributes': {
                         'space-guarantee': ('none' if thin_provisioned else
                                             'volume'),
-                    },
+                    } if not replica else {},
                 },
             },
         }
