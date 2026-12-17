@@ -3488,6 +3488,13 @@ class NetAppCmodeMultiSVMFileStorageLibrary(
                      '%(backend)s; share server replica already deleted.',
                      {'dest': dest_vserver, 'backend': dest_backend_name})
             return
+        except exception.VserverNotSpecified:
+            LOG.info(
+                'Destination share server has no vserver in its backend '
+                'details; it was likely created incompletely, so there '
+                'is nothing to clean up on backend %(backend)s.',
+                {'backend': dest_backend_name})
+            return
 
         active_replica = self.find_active_replica(share_server_replica_list)
         share_server = active_replica['share_server']

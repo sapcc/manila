@@ -6444,6 +6444,30 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
 
         dm_session_mock.delete_svm_snapmirror_relationship.assert_not_called()
 
+    def test_delete_share_server_replica_vserver_not_specified(self):
+        """No vserver recorded in backend details means nothing to clean."""
+        fake_dest_ss = copy.deepcopy(fake.SHARE_SERVER_2)
+        fake_dest_ss['host'] = fake.SERVER_HOST_2
+        fake_dest_ss['backend_details'] = {}
+        fake_dest_ss_replica = {'share_server': fake_dest_ss}
+        fake_src_ss = copy.deepcopy(fake.SHARE_SERVER)
+
+        self.mock_object(share_utils, 'extract_host',
+                         mock.Mock(return_value=fake.BACKEND_NAME_2))
+        self.mock_object(
+            self.library, '_get_vserver',
+            mock.Mock(side_effect=exception.VserverNotSpecified(
+                'Vserver name is absent in backend details.')))
+
+        dm_session_mock = mock.Mock()
+        self.mock_object(data_motion, 'DataMotionSession',
+                         mock.Mock(return_value=dm_session_mock))
+
+        self.library.delete_share_server_replica(
+            None, fake_dest_ss_replica, fake_src_ss)
+
+        dm_session_mock.delete_svm_snapmirror_relationship.assert_not_called()
+
     def test_delete_share_server_replica_snapmirror_delete_failure(self):
         (fake_dest_ss_replica, _fake_dest_ss, fake_src_ss,
          dest_vserver, src_vserver,
