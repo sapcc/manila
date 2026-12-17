@@ -4739,7 +4739,8 @@ class API(base.Base):
 
         replica = self.db.share_server_get(context, replica_id)
 
-        self._check_share_server_replica_actionable(replica, replica_id)
+        if not force:
+            self._check_share_server_replica_actionable(replica, replica_id)
 
         if share_utils.is_active_share_server_replica(replica):
             msg = _("Cannot delete the active share server replica "

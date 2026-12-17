@@ -5729,6 +5729,28 @@ class ShareAPITestCase(test.TestCase):
         self.assertFalse(update.called)
         self.assertFalse(rpc_delete.called)
 
+    @ddt.data(
+        constants.STATUS_DELETING,
+        constants.STATUS_ERROR_DELETING,
+        constants.STATUS_REPLICATION_CHANGE,
+        constants.STATUS_CREATING,
+    )
+    def test_delete_share_server_replica_force_bypasses_status(self, status):
+        """Force delete bypasses the status check to unstick a replica."""
+        replica = self._fake_share_server_replica(status=status)
+        self._mock_db('share_server_get', return_value=replica)
+        update = self._mock_db('share_server_update')
+        rpc_delete = self.mock_object(
+            self.api.share_rpcapi, 'delete_share_server_replica')
+
+        self.api.delete_share_server_replica(
+            self.context, replica['id'], force=True)
+
+        update.assert_called_once_with(
+            self.context, replica['id'],
+            {'status': constants.STATUS_DELETING})
+        rpc_delete.assert_called_once_with(self.context, replica, force=True)
+
     @ddt.data(*[
         {
             'action': action,
