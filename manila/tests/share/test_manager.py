@@ -12895,16 +12895,19 @@ class ShareManagerTestCase(test.TestCase):
             mock.Mock(return_value=network_info_list))
         driver_create = self.mock_object(
             self.share_manager.driver, 'create_share_server_replica',
-            mock.Mock(side_effect=exception.ManilaException()))
+            mock.Mock(side_effect=exception.NetAppException(
+                "SMas NAS requires ONTAP 9.19.1 or later.")))
         deallocate_network = self.mock_object(
             self.share_manager.driver, 'deallocate_network')
         share_server_update = self.mock_object(
             self.share_manager.db, 'share_server_update')
 
-        self.assertRaises(
-            exception.ManilaException,
+        exc = self.assertRaises(
+            exception.ShareServerReplicaCreationFailed,
             self.share_manager.create_share_server_replica,
             self.context, replica['id'])
+        self.assertIn('SMas NAS requires ONTAP 9.19.1 or later.',
+                      str(exc))
 
         allocate_network.assert_called_once_with(
             mock.ANY,
@@ -12995,6 +12998,89 @@ class ShareManagerTestCase(test.TestCase):
         )
         self.assertFalse(allocate_admin_network.called)
         self.assertFalse(driver_create.called)
+        share_server_update.assert_called_once_with(
+            mock.ANY, replica['id'], {
+                'status': constants.STATUS_ERROR,
+                'replica_state': constants.STATUS_ERROR,
+            })
+        deallocate_network.assert_called_once_with(mock.ANY, replica['id'])
+
+    def test_create_share_server_replica_subnet_full_sets_error(
+            self):
+        share_network = {
+            'id': 'fake_sn_id',
+            'security_services': [],
+        }
+        replica = {
+            'id': 'rep1',
+            'status': constants.STATUS_CREATING,
+            'replica_state': constants.REPLICA_STATE_OUT_OF_SYNC,
+            'source_share_server_id': 'ss_src',
+            'share_network_subnets': [
+                {'share_network_id': 'fake_sn_id'},
+            ],
+        }
+        source = {
+            'id': 'ss_src',
+            'status': constants.STATUS_ACTIVE,
+            'source_share_server_id': None,
+        }
+
+        def _fake_share_server_get(ctxt, server_id):
+            if server_id == replica['id']:
+                return replica
+            if server_id == source['id']:
+                return source
+            return None
+
+        self.mock_object(
+            self.share_manager.db, 'share_server_get',
+            mock.Mock(side_effect=_fake_share_server_get))
+        self.mock_object(
+            self.share_manager, '_get_share_server_replica_property',
+            mock.Mock(return_value={}))
+        self.mock_object(
+            self.share_manager, '_get_share_server_replicas_list',
+            mock.Mock(return_value=[]))
+        self.mock_object(
+            self.share_manager, '_get_share_server_network_info_list',
+            mock.Mock(return_value=[]))
+        self.mock_object(
+            self.share_manager.db, 'share_network_get',
+            mock.Mock(return_value=share_network))
+        allocate_network = self.mock_object(
+            self.share_manager.driver, 'allocate_network')
+        allocate_admin_network = self.mock_object(
+            self.share_manager.driver, 'allocate_admin_network')
+        ip_failure = exception.IpAddressGenerationFailureClient()
+        driver_create = self.mock_object(
+            self.share_manager.driver, 'create_share_server_replica',
+            mock.Mock(side_effect=ip_failure))
+        deallocate_network = self.mock_object(
+            self.share_manager.driver, 'deallocate_network')
+        share_server_update = self.mock_object(
+            self.share_manager.db, 'share_server_update')
+
+        exc = self.assertRaises(
+            exception.IpAddressGenerationFailureClient,
+            self.share_manager.create_share_server_replica,
+            self.context, replica['id'])
+
+        self.assertNotIsInstance(
+            exc, exception.ShareServerReplicaCreationFailed)
+        allocate_network.assert_called_once_with(
+            mock.ANY,
+            replica,
+            share_network,
+            replica['share_network_subnets'][0],
+        )
+        allocate_admin_network.assert_called_once_with(mock.ANY, replica)
+        driver_create.assert_called_once_with(
+            mock.ANY,
+            mock.ANY,
+            [],
+            share_network_details=[],
+        )
         share_server_update.assert_called_once_with(
             mock.ANY, replica['id'], {
                 'status': constants.STATUS_ERROR,
