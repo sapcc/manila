@@ -296,6 +296,7 @@ class Detail(object):
         SHARE_SERVER_REPLICA_CREATION_FAILED: [
             'ShareServerReplicaCreationFailed',
         ],
+        NEUTRON_SUBNET_FULL: ['IpAddressGenerationFailureClient'],
     }
 
     # Use special code for each filter rather then categorize all as

@@ -69,7 +69,9 @@ class MessageFieldTest(test.TestCase):
                'expected': '002'},
               {'exception': exception.ShareServerReplicaCreationFailed(
                   share_server_replica_id='rep1', reason='backend error'),
-               'detail': '', 'expected': '992'})
+               'detail': '', 'expected': '992'},
+              {'exception': exception.IpAddressGenerationFailureClient(),
+               'detail': '', 'expected': '033'})
     @ddt.unpack
     def test_translate_detail_id(self, exception, detail, expected):
         result = message_field.translate_detail_id(exception, detail)

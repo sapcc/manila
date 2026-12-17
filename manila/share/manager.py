@@ -3618,6 +3618,8 @@ class ShareManager(manager.SchedulerDependentManager):
                     share_server_replica_list,
                     share_network_details=network_info_list,
                 ) or {}
+            except exception.IpAddressGenerationFailureClient:
+                raise
             except Exception as e:
                 raise exception.ShareServerReplicaCreationFailed(
                     share_server_replica_id=share_server_replica_id,

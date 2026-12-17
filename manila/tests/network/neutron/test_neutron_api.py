@@ -258,6 +258,28 @@ class NeutronApiTest(test.TestCase):
         self.assertTrue(self.neutron_api.client.create_port.called)
 
     @mock.patch.object(neutron_api.LOG, 'warning', mock.Mock())
+    def test_create_port_exception_ip_address_generation_failure(self):
+        # Set up test data
+        ip_failure = neutron_client_exc.IpAddressGenerationFailureClient(
+            status_code=409)
+        self.mock_object(
+            self.neutron_api.client, 'create_port',
+            mock.Mock(side_effect=ip_failure))
+        port_args = {'tenant_id': 'test tenant', 'network_id': 'test net',
+                     'subnet_id': 'test subnet'}
+
+        # Execute method 'create_port'
+        self.assertRaises(
+            exception.IpAddressGenerationFailureClient,
+            self.neutron_api.create_port,
+            **port_args)
+
+        # Verify results
+        self.assertTrue(neutron_api.LOG.warning.called)
+        self.assertTrue(clientv20.Client.called)
+        self.assertTrue(self.neutron_api.client.create_port.called)
+
+    @mock.patch.object(neutron_api.LOG, 'warning', mock.Mock())
     def test_create_port_exception_status_409(self):
         # Set up test data
         self.mock_object(

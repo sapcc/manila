@@ -194,6 +194,9 @@ class API(object):
                 port_req_body['port'].update(kwargs)
             port = self.client.create_port(port_req_body).get('port', {})
             return port
+        except neutron_client_exc.IpAddressGenerationFailureClient:
+            LOG.warning('No free IP addresses in neutron subnet %s', subnet_id)
+            raise exception.IpAddressGenerationFailureClient()
         except neutron_client_exc.NeutronClientException as e:
             LOG.warning('Neutron error creating port on network %s',
                         network_id)
@@ -201,9 +204,6 @@ class API(object):
                 raise exception.PortLimitExceeded()
             raise exception.NetworkException(code=e.status_code,
                                              message=e.message)
-        except neutron_client_exc.IpAddressGenerationFailureClient:
-            LOG.warning('No free IP addresses in neutron subnet %s', subnet_id)
-            raise exception.IpAddressGenerationFailureClient()
         except ks_exec.ConnectFailure:
             LOG.warning('Create Port: Neutron connection failure')
             # check if port is created in neutron else re-raise connectFailure
