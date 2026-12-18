@@ -3757,6 +3757,11 @@ class ShareManager(manager.SchedulerDependentManager):
                                 {'replica': share_server_replica_id,
                                  'error': e})
 
+            # The source outlives its last replica, but its replica_state
+            # would otherwise keep it visible in the replica API forever.
+            self.db.share_server_clear_replica_state_if_unreferenced(
+                context, source_share_server_id)
+
         LOG.info("Share server replica %s cleaned up successfully.",
                  share_server_replica_id)
 

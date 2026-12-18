@@ -1317,6 +1317,20 @@ def share_server_update(context, id, values):
     return IMPL.share_server_update(context, id, values)
 
 
+def share_server_create_replica_row(context, source_share_server_id,
+                                    replica_values):
+    """Atomically create a replica row and mark the source active."""
+    return IMPL.share_server_create_replica_row(
+        context, source_share_server_id, replica_values)
+
+
+def share_server_clear_replica_state_if_unreferenced(
+        context, source_share_server_id):
+    """Clear the source's replica_state once it has no live replicas."""
+    return IMPL.share_server_clear_replica_state_if_unreferenced(
+        context, source_share_server_id)
+
+
 def share_server_replica_promotion_update(
     context, replica_id, source_replica_id, promoted_updates,
     source_updates, protected_share_group_ids,

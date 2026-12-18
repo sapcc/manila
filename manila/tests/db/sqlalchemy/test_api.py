@@ -6785,3 +6785,114 @@ class QosTypesTestCase(test.TestCase):
             })
 
         self.assertEqual('gold', qos2['name'])
+
+
+class ShareServerReplicaRowDatabaseAPITestCase(BaseDatabaseAPITestCase):
+    """Tests for the atomic share server replica row create/cleanup."""
+
+    def setUp(self):
+        super(ShareServerReplicaRowDatabaseAPITestCase, self).setUp()
+        self.ctxt = context.get_admin_context()
+
+    def _create_source(self, replica_state=None):
+        source_id = uuidutils.generate_uuid()
+        db_api.share_server_create(self.ctxt, {
+            'id': source_id,
+            'host': 'source@backend#pool',
+            'status': constants.STATUS_ACTIVE,
+            'replica_state': replica_state,
+        })
+        return source_id
+
+    def _create_replica_row(self, source_id):
+        replica_id = uuidutils.generate_uuid()
+        db_api.share_server_create(self.ctxt, {
+            'id': replica_id,
+            'host': 'replica@backend#pool',
+            'status': constants.STATUS_INACTIVE,
+            'source_share_server_id': source_id,
+            'replica_state': constants.REPLICA_STATE_OUT_OF_SYNC,
+        })
+        return replica_id
+
+    def test_create_replica_row_marks_source_and_creates_row(self):
+        source_id = self._create_source()
+
+        replica = db_api.share_server_create_replica_row(
+            self.ctxt, source_id, {
+                'id': uuidutils.generate_uuid(),
+                'host': '',
+                'status': constants.STATUS_CREATING,
+                'source_share_server_id': source_id,
+                'replica_state': constants.REPLICA_STATE_OUT_OF_SYNC,
+            })
+
+        self.assertEqual(constants.REPLICA_STATE_ACTIVE,
+                         db_api.share_server_get(
+                             self.ctxt, source_id)['replica_state'])
+        self.assertEqual(source_id, replica['source_share_server_id'])
+        self.assertEqual(constants.REPLICA_STATE_OUT_OF_SYNC,
+                         replica['replica_state'])
+
+    def test_create_replica_row_conflicts_when_replica_exists(self):
+        source_id = self._create_source()
+        self._create_replica_row(source_id)
+
+        self.assertRaises(
+            exception.ShareServerReplicaExists,
+            db_api.share_server_create_replica_row,
+            self.ctxt, source_id,
+            {'id': uuidutils.generate_uuid(),
+             'host': '',
+             'status': constants.STATUS_CREATING,
+             'source_share_server_id': source_id,
+             'replica_state': constants.REPLICA_STATE_OUT_OF_SYNC})
+
+    def test_create_replica_row_unknown_source(self):
+        self.assertRaises(
+            exception.ShareServerNotFound,
+            db_api.share_server_create_replica_row,
+            self.ctxt, 'missing-source',
+            {'id': uuidutils.generate_uuid(),
+             'host': '',
+             'status': constants.STATUS_CREATING,
+             'source_share_server_id': 'missing-source',
+             'replica_state': constants.REPLICA_STATE_OUT_OF_SYNC})
+
+    def test_clear_replica_state_clears_unreferenced_source(self):
+        source_id = self._create_source(
+            replica_state=constants.REPLICA_STATE_ACTIVE)
+
+        db_api.share_server_clear_replica_state_if_unreferenced(
+            self.ctxt, source_id)
+
+        self.assertIsNone(db_api.share_server_get(
+            self.ctxt, source_id)['replica_state'])
+
+    def test_clear_replica_state_keeps_referenced_source(self):
+        source_id = self._create_source(
+            replica_state=constants.REPLICA_STATE_ACTIVE)
+        self._create_replica_row(source_id)
+
+        db_api.share_server_clear_replica_state_if_unreferenced(
+            self.ctxt, source_id)
+
+        self.assertEqual(constants.REPLICA_STATE_ACTIVE,
+                         db_api.share_server_get(
+                             self.ctxt, source_id)['replica_state'])
+
+    def test_clear_replica_state_ignores_soft_deleted_replica(self):
+        source_id = self._create_source(
+            replica_state=constants.REPLICA_STATE_ACTIVE)
+        replica_id = self._create_replica_row(source_id)
+        db_api.share_server_delete(self.ctxt, replica_id)
+
+        db_api.share_server_clear_replica_state_if_unreferenced(
+            self.ctxt, source_id)
+
+        self.assertIsNone(db_api.share_server_get(
+            self.ctxt, source_id)['replica_state'])
+
+    def test_clear_replica_state_unknown_source_is_noop(self):
+        db_api.share_server_clear_replica_state_if_unreferenced(
+            self.ctxt, 'missing-source')

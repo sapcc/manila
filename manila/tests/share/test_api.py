@@ -5224,21 +5224,6 @@ class ShareAPITestCase(test.TestCase):
         return replica
 
     def _setup_create_share_server_replica_mocks(self, share_server):
-        def _fake_share_server_update(_context, server_id, values):
-
-            server_row = {'id': server_id}
-            if server_id == share_server['id']:
-                server_row.update(share_server)
-
-            create_mock = getattr(self.api.db, 'share_server_create', None)
-            created_row = getattr(create_mock, 'return_value', None)
-            if (isinstance(created_row, dict) and
-                    created_row.get('id') == server_id):
-                server_row.update(created_row)
-
-            server_row.update(values)
-            return server_row
-
         self.mock_object(self.api.db, 'share_server_get',
                          mock.Mock(return_value=share_server))
         self.mock_object(self.api.db, 'availability_zone_get',
@@ -5246,9 +5231,6 @@ class ShareAPITestCase(test.TestCase):
                              'id': 'fake_default_az_id',
                              'name': 'NOVA_1',
                          }))
-        self.mock_object(
-            self.api.db, 'share_server_update',
-            mock.Mock(side_effect=_fake_share_server_update))
         self.mock_object(self.api.db, 'share_server_replica_metadata_update')
         self.mock_object(self.api.db, 'share_server_get_all_with_filters',
                          mock.Mock(return_value=[]))
@@ -5288,7 +5270,8 @@ class ShareAPITestCase(test.TestCase):
         """Mock what a create needs once it is past validation."""
         replica_server = replica_server or {'id': 'fake_replica_id',
                                             'host': ''}
-        self._mock_db('share_server_create', return_value=replica_server)
+        self._mock_db('share_server_create_replica_row',
+                      return_value=replica_server)
         self.mock_object(quota.QUOTAS, 'reserve',
                          mock.Mock(return_value='fake_reservation'))
         self.mock_object(quota.QUOTAS, 'commit')
@@ -5303,7 +5286,7 @@ class ShareAPITestCase(test.TestCase):
 
     def _created_replica_subnets(self):
         """The subnets the API recorded on the new replica row."""
-        return self.api.db.share_server_create.call_args[0][1][
+        return self.api.db.share_server_create_replica_row.call_args[0][2][
             'share_network_subnets']
 
     def test_check_if_share_server_replica_quotas_exceeded(self):
@@ -5331,7 +5314,8 @@ class ShareAPITestCase(test.TestCase):
         self.mock_object(
             self.api.scheduler_rpcapi, 'create_share_server_replica')
         self.mock_object(quota.QUOTAS, 'reserve', mock.Mock(side_effect=exc))
-        mock_create = self.mock_object(self.api.db, 'share_server_create')
+        mock_create = self.mock_object(
+            self.api.db, 'share_server_create_replica_row')
 
         self.assertRaises(
             exception.ShareServerReplicasLimitExceeded,
@@ -5494,7 +5478,7 @@ class ShareAPITestCase(test.TestCase):
                 mock.Mock(return_value=azs))
         if network is not None:
             self._set_result(self._mock_db('share_network_get'), network)
-        create = self._mock_db('share_server_create')
+        create = self._mock_db('share_server_create_replica_row')
 
         self.assertRaises(
             expected, self.api.create_share_server_replica,
@@ -5607,8 +5591,9 @@ class ShareAPITestCase(test.TestCase):
         self._setup_create_share_server_replica_mocks(share_server)
         self.mock_object(
             self.api.scheduler_rpcapi, 'create_share_server_replica')
-        self.mock_object(self.api.db, 'share_server_create',
-                         mock.Mock(return_value=replica_server))
+        self.mock_object(
+            self.api.db, 'share_server_create_replica_row',
+            mock.Mock(return_value=replica_server))
         self.mock_object(self.api.db, 'share_server_delete')
         self.mock_object(quota.QUOTAS, 'reserve',
                          mock.Mock(return_value='fake_reservation'))
@@ -5653,7 +5638,7 @@ class ShareAPITestCase(test.TestCase):
             }
         ]
         create_call = self.mock_object(
-            self.api.db, 'share_server_create',
+            self.api.db, 'share_server_create_replica_row',
             mock.Mock(return_value=replica_server))
         reserve = self.mock_object(
             quota.QUOTAS, 'reserve',
@@ -5675,6 +5660,38 @@ class ShareAPITestCase(test.TestCase):
                 self.context, share_server['id'])
             self.assertEqual(replica_server['id'], retval['id'])
             create_call.assert_called_once()
+
+    def test_create_share_server_replica_db_conflict_rolls_back_quota(self):
+        """A conflict raised by the atomic DB insert releases the quota."""
+        share_server = self._fake_source_share_server()
+        self._setup_create_share_server_replica_mocks(share_server)
+        # The precheck passed; the locked insert then finds a concurrent
+        # replica and reports the conflict.
+        self.mock_object(
+            self.api.db, 'share_server_create_replica_row',
+            mock.Mock(side_effect=exception.ShareServerReplicaExists(
+                share_server_id=share_server['id'], host='dest@backend')))
+        reserve = self.mock_object(
+            quota.QUOTAS, 'reserve',
+            mock.Mock(return_value='fake_reservation'))
+        rollback = self.mock_object(quota.QUOTAS, 'rollback')
+        row_delete = self.mock_object(self.api.db, 'share_server_delete')
+        self.mock_object(
+            self.api.scheduler_rpcapi, 'create_share_server_replica')
+
+        self.assertRaises(
+            exception.ShareServerReplicaExists,
+            self.api.create_share_server_replica,
+            self.context, share_server['id'])
+
+        reserve.assert_called_once()
+        rollback.assert_called_once_with(
+            self.context, 'fake_reservation',
+            project_id=share_server['project_id'])
+        # The DB rolled the insert back itself; no orphan row to remove.
+        self.assertFalse(row_delete.called)
+        self.assertFalse(
+            self.api.scheduler_rpcapi.create_share_server_replica.called)
 
     def test_delete_share_server_replica_no_host(self):
         replica = self._fake_share_server_replica(
@@ -5803,7 +5820,7 @@ class ShareAPITestCase(test.TestCase):
         replica_server = {'id': 'fake_replica_id', 'host': ''}
         self._setup_create_share_server_replica_mocks(share_server)
         self.mock_object(
-            self.api.db, 'share_server_create',
+            self.api.db, 'share_server_create_replica_row',
             mock.Mock(return_value=replica_server))
         self.mock_object(
             quota.QUOTAS, 'reserve',
