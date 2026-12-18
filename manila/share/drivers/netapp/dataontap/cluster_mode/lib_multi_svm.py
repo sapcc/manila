@@ -1226,12 +1226,13 @@ class NetAppCmodeMultiSVMFileStorageLibrary(
     @na_utils.trace
     def create_share(self, context, share, share_server):
         """Enforce SMas protection on reused share servers."""
-        has_replica = self._share_server_has_replica(share_server)
-        if has_replica:
-            self._wait_for_smas_in_sync_or_reject(share['id'], share_server)
+        relationship = None
+        if self._share_server_has_replica(share_server):
+            relationship = self._wait_for_smas_in_sync_or_reject(
+                share['id'], share_server)
         export = super(NetAppCmodeMultiSVMFileStorageLibrary,
                        self).create_share(context, share, share_server)
-        if has_replica:
+        if relationship:
             self._verify_smas_protected(share, share_server)
         return export
 
@@ -1306,25 +1307,29 @@ class NetAppCmodeMultiSVMFileStorageLibrary(
         relationship = self._get_smas_relationship_from_share_server(
             share_server)
         if not relationship:
-            msg = _("Cannot perform this operation on share %(share)s: "
-                    "SnapMirror relationship not found for the "
-                    "share-server replica.")
-            raise exception.NetAppException(msg % {'share': share_id})
+            # The share-server replica is broken or missing; creating the
+            # volume locally still works, and the next replica (re)creation
+            # protects all source volumes, so the share converges then.
+            LOG.warning("No SMas SnapMirror relationship found for the "
+                        "share server replica of share %(share)s; the "
+                        "share will be created without active "
+                        "replication.", {'share': share_id})
+            return None
         state = relationship.get('state')
         if state == na_utils.SM_IN_SYNC_STATE:
-            return
+            return relationship
         LOG.debug("Share-server replica for share %(share)s is "
                   "'%(state)s'; waiting for in_sync.",
                   {'share': share_id, 'state': state})
         if self._wait_for_smas_relationship_in_sync(share_server):
-            return
+            return relationship
         peer_replica = self._find_peer_share_server_replica(share_server)
         replica_id = peer_replica.get('id') if peer_replica else None
         msg = _("Cannot perform this operation on share %(share)s "
                 "because share-server replica '%(replica)s' was "
                 "'%(state)s' and did not reach in_sync within the "
                 "configured timeout. Retry once it is back in_sync.")
-        raise exception.NetAppException(
+        raise exception.ShareServerReplicaNotInSync(
             msg % {'share': share_id, 'replica': replica_id,
                    'state': state})
 

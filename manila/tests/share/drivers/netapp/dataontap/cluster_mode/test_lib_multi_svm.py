@@ -269,19 +269,40 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
             mock.Mock(return_value=True))
         self.mock_object(
             self.library, '_wait_for_smas_in_sync_or_reject',
-            mock.Mock(side_effect=exception.NetAppException('out of sync')))
+            mock.Mock(side_effect=exception.ShareServerReplicaNotInSync(
+                'replica did not reach in_sync')))
         mock_super = self.mock_object(
             lib_base.NetAppCmodeFileStorageLibrary, 'create_share')
         mock_verify = self.mock_object(
             self.library, '_verify_smas_protected')
         ctx = mock.Mock()
 
-        self.assertRaises(exception.NetAppException,
+        self.assertRaises(exception.ShareServerReplicaNotInSync,
                           self.library.create_share,
                           ctx, fake.SHARE, fake.SHARE_SERVER)
 
         mock_super.assert_not_called()
         mock_verify.assert_not_called()
+
+    def test_create_share_no_smas_relationship_still_creates(self):
+        self.mock_object(
+            self.library, '_share_server_has_replica',
+            mock.Mock(return_value=True))
+        self.mock_object(
+            self.library, '_wait_for_smas_in_sync_or_reject',
+            mock.Mock(return_value=None))
+        mock_super = self.mock_object(
+            lib_base.NetAppCmodeFileStorageLibrary, 'create_share',
+            mock.Mock(return_value='fake_export'))
+        mock_verify = self.mock_object(
+            self.library, '_verify_smas_protected')
+        ctx = mock.Mock()
+
+        result = self.library.create_share(ctx, fake.SHARE, fake.SHARE_SERVER)
+
+        mock_super.assert_called_once_with(ctx, fake.SHARE, fake.SHARE_SERVER)
+        mock_verify.assert_not_called()
+        self.assertEqual('fake_export', result)
 
     def test_create_share_replica_unprotected_after_create(self):
         self.mock_object(
@@ -440,10 +461,10 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
             self.library, '_get_smas_relationship_from_share_server',
             mock.Mock(return_value=None))
 
-        self.assertRaises(
-            exception.NetAppException,
-            self.library._wait_for_smas_in_sync_or_reject,
+        result = self.library._wait_for_smas_in_sync_or_reject(
             fake.SHARE['id'], fake.SHARE_SERVER)
+
+        self.assertIsNone(result)
 
     def test_wait_for_smas_in_sync_or_reject_already_in_sync(self):
         relationship = {
@@ -461,7 +482,7 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
         result = self.library._wait_for_smas_in_sync_or_reject(
             fake.SHARE['id'], fake.SHARE_SERVER)
 
-        self.assertIsNone(result)
+        self.assertEqual(relationship, result)
         mock_wait.assert_not_called()
         mock_find_peer.assert_not_called()
 
@@ -482,7 +503,7 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
         result = self.library._wait_for_smas_in_sync_or_reject(
             fake.SHARE['id'], fake.SHARE_SERVER)
 
-        self.assertIsNone(result)
+        self.assertEqual(relationship, result)
         mock_wait.assert_called_once_with(fake.SHARE_SERVER)
         mock_find_peer.assert_not_called()
 
@@ -506,7 +527,7 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
             mock.Mock(return_value=peer_replica))
 
         self.assertRaises(
-            exception.NetAppException,
+            exception.ShareServerReplicaNotInSync,
             self.library._wait_for_smas_in_sync_or_reject,
             fake.SHARE['id'], fake.SHARE_SERVER)
 
@@ -804,8 +825,10 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
             self.library, '_get_backend_share_name',
             mock.Mock(return_value='fake_vol_name'))
         rest_client = mock.Mock()
-        rest_client.get_volume_details.return_value = {
-            'smas_protection': na_utils.SMAS_PROTECTION_PROTECTED}
+        rest_client.get_volume_details.side_effect = [
+            {'smas_protection': na_utils.SMAS_PROTECTION_PROTECTED},
+            {'smas_protection': na_utils.SMAS_PROTECTION_UNPROTECTED},
+        ]
         self.mock_object(
             data_motion, 'get_client_for_backend',
             mock.Mock(return_value=rest_client))
@@ -813,12 +836,13 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
             self.library, '_get_smas_relationship_from_share_server',
             mock.Mock(return_value=None))
 
-        self.assertRaises(
-            exception.NetAppException,
-            self.library._unprotect_smas_share,
+        result = self.library._unprotect_smas_share(
             fake.SHARE, share_server)
 
-        rest_client.patch_volume.assert_not_called()
+        self.assertIsNone(result)
+        rest_client.patch_volume.assert_called_once_with(
+            'fake_vserver_1', 'fake_vol_name',
+            {'smas_protection': na_utils.SMAS_PROTECTION_UNPROTECTED})
 
     def test_unprotect_smas_share_not_in_sync(self):
         share_server = copy.deepcopy(fake.SHARE_SERVER)
@@ -839,7 +863,7 @@ class NetAppFileStorageLibraryTestCase(test.TestCase):
             mock.Mock(return_value=False))
 
         self.assertRaises(
-            exception.NetAppException,
+            exception.ShareServerReplicaNotInSync,
             self.library._unprotect_smas_share,
             fake.SHARE, share_server)
 
