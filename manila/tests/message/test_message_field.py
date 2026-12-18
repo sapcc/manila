@@ -62,7 +62,13 @@ class MessageFieldTest(test.TestCase):
                   reason='fake reason'),
                'detail': '', 'expected': '002'},
               {'exception': None, 'detail': message_field.Detail.NO_VALID_HOST,
-               'expected': '002'})
+               'expected': '002'},
+              {'exception': exception.ShareServerReplicaNotInSync(
+                  'replica did not reach in_sync'),
+               'detail': '', 'expected': '991'},
+              {'exception': None,
+               'detail': message_field.Detail.SHARE_SERVER_REPLICA_NOT_IN_SYNC,
+               'expected': '991'})
     @ddt.unpack
     def test_translate_detail_id(self, exception, detail, expected):
         result = message_field.translate_detail_id(exception, detail)

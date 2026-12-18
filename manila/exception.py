@@ -897,6 +897,10 @@ class VserverNotReady(NetAppException):
     message = _("Vserver %(vserver)s is not ready yet.")
 
 
+class ShareServerReplicaNotInSync(ManilaException):
+    message = _("The share server replica is not in sync.")
+
+
 class EMCPowerMaxXMLAPIError(Invalid):
     message = _("%(err)s")
 

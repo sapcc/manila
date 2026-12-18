@@ -217,6 +217,14 @@ class Detail(object):
           "ticket."))
     FILTER_AFFINITY = ('998', FILTER_MSG % 'AffinityFilter')
     FILTER_ANTI_AFFINITY = ('999', FILTER_MSG % 'AntiAffinityFilter')
+    SHARE_SERVER_REPLICA_NOT_IN_SYNC = (
+        '991',
+        _("Share driver failed to process the operation because the share "
+          "server replica is not in sync: its SnapMirror relationship did "
+          "not reach the in_sync state within the configured timeout. "
+          "Please check the state of the share server replica, and if it "
+          "is in an error state, delete it and create a new one to "
+          "recover."))
     # ////////////////////////// SCI custom message //////////////////////////
 
     TARGETED_RESTORE_UNSUPPORTED = (
@@ -249,6 +257,7 @@ class Detail(object):
         EXTERNAL_SCHEDULER_FILTERED_ALL_HOSTS,
         FILTER_AFFINITY,
         FILTER_ANTI_AFFINITY,
+        SHARE_SERVER_REPLICA_NOT_IN_SYNC,
         FILTER_AVAILABILITY,
         FILTER_CAPABILITIES,
         FILTER_CAPACITY,
@@ -287,6 +296,7 @@ class Detail(object):
     # Exception and detail mappings
     EXCEPTION_DETAIL_MAPPINGS = {
         NO_VALID_HOST: ['NoValidHost'],
+        SHARE_SERVER_REPLICA_NOT_IN_SYNC: ['ShareServerReplicaNotInSync'],
     }
 
     # Use special code for each filter rather then categorize all as
