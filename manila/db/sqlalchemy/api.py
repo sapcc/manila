@@ -5857,6 +5857,90 @@ def share_server_create(context, values):
     return _share_server_get(context, server_ref['id'])
 
 
+def _share_server_live_replicas_query(context, source_share_server_id):
+    """Query the live replica rows of a source share server.
+
+    A row is a live replica as long as it still carries both the source
+    link and a replica_state; soft-deleted rows are excluded by
+    model_query's default read_deleted filter.
+    """
+    return model_query(context, models.ShareServer).filter(
+        and_(
+            models.ShareServer.source_share_server_id
+            == source_share_server_id,
+            models.ShareServer.replica_state.isnot(None),
+            models.ShareServer.replica_state != '',
+        )
+    )
+
+
+@require_context
+@context_manager.writer
+def share_server_create_replica_row(context, source_share_server_id,
+                                    replica_values):
+    """Atomically create a replica row and mark the source active.
+
+    The "no live replicas" check, the source's replica_state update and
+    the replica insert run under a lock on the source row so that a
+    concurrent create cannot slip its row in between the check and the
+    insert, and the last-replica cleanup cannot clear the source's
+    replica_state between them.
+    """
+    source = (model_query(context, models.ShareServer)
+              .with_for_update()
+              .filter_by(id=source_share_server_id).first())
+    if source is None:
+        raise exception.ShareServerNotFound(
+            share_server_id=source_share_server_id)
+
+    existing = _share_server_live_replicas_query(
+        context, source_share_server_id).first()
+    if existing:
+        raise exception.ShareServerReplicaExists(
+            share_server_id=source_share_server_id,
+            host=existing['host'])
+
+    # Mark the source as the active replica so the relationship is
+    # complete even if this is its first replica.
+    source.update({'replica_state': constants.REPLICA_STATE_ACTIVE})
+    source.save(session=context.session)
+
+    values = ensure_model_dict_has_id(replica_values)
+    for _derived_key in ('share_network_name', 'share_network_id',
+                         'project_id', 'availability_zone'):
+        values.pop(_derived_key, None)
+
+    replica_ref = models.ShareServer()
+    replica_ref.updated_at = timeutils.utcnow()
+    replica_ref.update(values)
+    replica_ref.save(session=context.session)
+
+    return _share_server_get(context, replica_ref['id'])
+
+
+@require_context
+@context_manager.writer
+def share_server_clear_replica_state_if_unreferenced(
+        context, source_share_server_id):
+    """Clear the source's replica_state once it has no live replicas.
+
+    Runs under a lock on the source row, the same lock
+    share_server_create_replica_row takes, so a concurrent create
+    cannot land its replica row after the remaining check but before
+    the clear.
+    """
+    source = (model_query(context, models.ShareServer)
+              .with_for_update()
+              .filter_by(id=source_share_server_id).first())
+    if source is None or not source.get('replica_state'):
+        return
+    if _share_server_live_replicas_query(
+            context, source_share_server_id).first():
+        return
+    source.update({'replica_state': None})
+    source.save(session=context.session)
+
+
 @require_context
 @context_manager.writer
 def share_server_delete(context, id):

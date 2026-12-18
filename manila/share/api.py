@@ -4683,14 +4683,6 @@ class API(base.Base):
         except exception.OverQuota as e:
             self.check_if_share_server_replica_quotas_exceeded(context, e)
 
-        # Mark source as active replica explicitly to keep replica_state
-        # consistent for operations that rely on this field.
-        self.db.share_server_update(
-            context,
-            source_share_server_id,
-            {'replica_state': constants.REPLICA_STATE_ACTIVE},
-        )
-
         replica_server_values = {
             'id': uuidutils.generate_uuid(),
             'host': '',
@@ -4702,8 +4694,11 @@ class API(base.Base):
         }
         replica_server = None
         try:
-            replica_server = self.db.share_server_create(
-                context, replica_server_values)
+            # Atomically creates the replica row and marks the source
+            # active, under a lock on the source row, so a concurrent
+            # create or the last-replica cleanup cannot interleave.
+            replica_server = self.db.share_server_create_replica_row(
+                context, source_share_server_id, replica_server_values)
 
             if metadata:
                 self.db.share_server_replica_metadata_update(

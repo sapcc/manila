@@ -13257,6 +13257,9 @@ class ShareManagerTestCase(test.TestCase):
             self.share_manager.db, 'share_server_update')
         share_server_delete = self.mock_object(
             self.share_manager.db, 'share_server_delete')
+        clear_state = self.mock_object(
+            self.share_manager.db,
+            'share_server_clear_replica_state_if_unreferenced')
 
         self.assertRaises(
             exception.ManilaException,
@@ -13274,6 +13277,7 @@ class ShareManagerTestCase(test.TestCase):
             })
         self.assertFalse(share_server_delete.called)
         self.assertFalse(deallocate_network.called)
+        self.assertFalse(clear_state.called)
 
     def test_delete_share_server_replica_success_deallocates_network(self):
         ctxt = context.RequestContext('fake_user', 'fake_project',
@@ -13314,6 +13318,9 @@ class ShareManagerTestCase(test.TestCase):
             self.share_manager.driver, 'deallocate_network')
         share_server_delete = self.mock_object(
             self.share_manager.db, 'share_server_delete')
+        clear_state = self.mock_object(
+            self.share_manager.db,
+            'share_server_clear_replica_state_if_unreferenced')
         reserve = self.mock_object(
             quota.QUOTAS, 'reserve', mock.Mock(return_value='reservations'))
         commit = self.mock_object(quota.QUOTAS, 'commit')
@@ -13329,6 +13336,9 @@ class ShareManagerTestCase(test.TestCase):
             project_id='proj_x')
         commit.assert_called_once_with(
             mock.ANY, 'reservations', project_id='proj_x')
+        # Last replica gone, so the source's stale replica_state is
+        # scheduled for cleanup.
+        clear_state.assert_called_once_with(mock.ANY, source['id'])
 
     def test_delete_share_server_replica_force_driver_exception_deallocates(
             self):
@@ -13359,6 +13369,9 @@ class ShareManagerTestCase(test.TestCase):
             self.share_manager.driver, 'deallocate_network')
         share_server_delete = self.mock_object(
             self.share_manager.db, 'share_server_delete')
+        clear_state = self.mock_object(
+            self.share_manager.db,
+            'share_server_clear_replica_state_if_unreferenced')
         reserve = self.mock_object(
             quota.QUOTAS, 'reserve', mock.Mock(return_value='reservations'))
         commit = self.mock_object(quota.QUOTAS, 'commit')
@@ -13373,6 +13386,9 @@ class ShareManagerTestCase(test.TestCase):
             project_id='proj1')
         commit.assert_called_once_with(
             mock.ANY, 'reservations', project_id='proj1')
+        # The replica row was removed despite the backend failure, so the
+        # source cleanup still runs.
+        clear_state.assert_called_once_with(mock.ANY, source['id'])
 
     def test_periodic_check_for_unplanned_share_server_replica_failover(self):
         replicas = [
